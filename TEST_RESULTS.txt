@@ -1,6 +1,7 @@
-EngineeringNote v0.2.2
-- JS syntax and Python compilation: PASS
-- Chromium with mocked local API: /;; plain text and math atoms, denominator focus, undo/redo, clipboard image insertion and undo/redo/reopen, Korean composition via CDP and automatic page tag: PASS
-- Local HTTP API: PNG/JPEG upload, PNG retrieval, duplicate identification, ZIP image inclusion: PASS
-- Direct browser access to local server blocked by environment; full end-to-end Windows test, physical Windows IME and clipboard not verified.
-- Browser conversion of non-PNG/JPEG image files added; format-dependent support not exhaustively tested.
+EngineeringNote v0.2.3
+- JavaScript syntax and Python compilation: PASS
+- Chromium mock API: real CDP IME composition (single and multi-character), continued typing after mouse page navigation without refocus, English/numeric automatic page tags, mismatched final composition data, cancelled composition, auto-tag disabled: PASS
+- Folder UI: create, move by dialog, drag/drop, new note in folder, rehydrate persisted state, rename, delete folder without deleting notes: PASS
+- Actual Windows IME / Chrome / Edge and full regression suite not tested. HTTP navigation blocked by test environment; editor tests used in-memory mocked API. Folder fields stored in existing state schema; server backup includes notes.json unchanged.
+
+Additional revision: Chromium mock API real keyboard tests PASS for x_1, 2^n+1, x_i-1, a_1^n+1, a^n+1_i-1, (x+y)_i, x^{n + 1}, x^-2; no visible commit space; original text+space on undo; redo; typing after commit; second Space inserts actual space; grouped power; incomplete expression remains literal; mid-text suffix preserved. All existing IME and folder tests rerun and passed.
