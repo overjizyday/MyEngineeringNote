@@ -1,7 +1,10 @@
-EngineeringNote v0.3 validation
-- JavaScript syntax checks (app.html inline scripts + app-extra.js): PASS
-- Python compile server.py: PASS
-- Chromium about:blank with mocked XHR/fetch: /int and /sum cycle, normal typing after bare integral, bound editing, ;; math mode entry/exit, tau;; inside mode, selected fraction 3-state cycle, brace 3-state cycle, /cases and add row, cases LaTeX import, sketch canvas with coordinate axes + Enter insertion, PDF selected text Ctrl+Alt+E: exercised successfully.
-- Mock file picker + writable handle: one picker, two writes to same handle; second content updated. Actual File System Access API, disk picker, and persistent permissions not tested due browser policy. IndexedDB handle restoration on Windows not tested.
-- Actual local Python server: PNG store and retrieve verified.
-- Windows Chrome/Edge, hardware pen, IME, full regression, real PDF UI not verified. No standalone nested-fraction shorthand was added; existing fraction structure and selection wrapping can be nested.
+EngineeringNote v0.3.1 validation (2026-11-27)
+- JavaScript syntax checks: PASS (inline scripts and app-extra.js).
+- Chromium with inline app scripts and mocked XHR/fetch, actual keyboard events:
+  Ctrl+Alt+F five successive presses: numerator -> denominator -> original selection -> numerator -> denominator, correct focus: PASS.
+  Tab retains ordinary fraction slot movement; typing in the empty slot ends cycling: PASS.
+  ;; enters math mode outside a formula, literal ;; inside mode does not exit, right arrow exits at end, tau;; works inside and outside: PASS.
+  Equal sign: preceding space absent/present, insertion before existing space, selected text replacement, inside math mode, after a subscript atom, undo/redo: PASS.
+  /int Tab and Ctrl+Alt+R Tab cycle regression smoke checks: PASS.
+  No page JavaScript errors during the above tests.
+- Local server started on a temporary test port/data directory. Actual browser navigation blocked by environment policy; full PDF/server UI integration, Windows Chrome/Edge, hardware pen and native Korean IME not tested. Full regression not performed.
