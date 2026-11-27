@@ -20,7 +20,7 @@ if not errorlevel 1 goto run
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto fail
 :run
- echo Starting EngineeringNote v0.1. Keep this window open.
+ echo Starting EngineeringNote v0.2. Keep this window open.
 ".venv\Scripts\python.exe" server.py
 if errorlevel 1 goto fail
 exit /b 0
@@ -29,6 +29,6 @@ exit /b 0
  pause
  exit /b 1
 :fail
- echo Setup or launch failed. Check the error messages above. If the app is already running, open http://127.0.0.1:8765/ in your browser.
+ echo Setup or launch failed. Check the error messages above. If the app is already running, open http://127.0.0.1:8764/ in your browser.
  pause
  exit /b 1

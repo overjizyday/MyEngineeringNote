@@ -1,4 +1,5 @@
-EngineeringNote v0.1
-PASS: combined JavaScript syntax (Node.js); Python compile.
-PASS: local HTTP API upload, text extraction, page rendering, search (including rotated page), crop with annotations, annotated PDF export (circle, arrow, highlight, point, underline, region), disk state, append-only JSONL log, ZIP backup/restore, local write token guard.
-Browser integration: not verified; browser policy prevented localhost navigation. Windows launcher and Korean IME require user testing.
+EngineeringNote v0.2
+PASS: JavaScript syntax and Python compile.
+PASS: Headless Chromium with mocked HTTP storage and PDF page metadata: literal a_1, space commit, undo to raw including space, redo, closing parenthesis subscript, combined subsup, nested power, tau;;, floating toolbar visibility, structural vector/dot/ddot nesting and toggle, undo/redo, bold/underline/strike export, ddot LaTeX parse, lecture start clock.
+PASS: Mock PDF overlay pointer drag -> 1 ref / 1 mark; F2 double -> 2 / 1; copy/paste -> 3 / 1; delete one -> 2 / 1; delete remaining -> 0 / 0; undo -> 2 / 1; redo -> 0 / 0.
+LIMIT: Chromium policy blocks localhost navigation in this environment. Mocked frontend tests do not establish Windows Chrome/Edge or IME behavior or live HTTP integration. Previous v0.1 backend API tests are separate; server change here is port/version only. Full regression not performed.
