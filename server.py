@@ -125,6 +125,18 @@ class Handler(BaseHTTPRequestHandler):
                         n=len(d)
                     if not target.exists(): atomic(target,raw)
                 self.send({'id':key,'pages':n})
+            elif path=='/paste-image':
+                raw=self.body(); assert 0<len(raw)<=20*1024*1024,'사진 크기 제한: 20MB'
+                # Decode rather than serving arbitrary clipboard bytes as images.
+                with PDF_LOCK:
+                    pix=fitz.Pixmap(raw)
+                    assert pix.width*pix.height<=40_000_000,'사진 해상도 제한: 4천만 픽셀'
+                    if pix.colorspace and pix.colorspace.n>3: pix=fitz.Pixmap(fitz.csRGB,pix)
+                    png=pix.tobytes('png')
+                key=hashlib.sha256(png).hexdigest(); dest=DATA/'captures'/(key+'.png')
+                with LOCK:
+                    if not dest.exists(): atomic(dest,png)
+                self.send({'id':key})
             elif path=='/crop':
                 a=self.obj()
                 with PDF_LOCK:
@@ -162,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.fail(e)
 
 if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.2.1 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.2.2 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
