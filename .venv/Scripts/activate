@@ -38,7 +38,7 @@ deactivate () {
 # unset irrelevant variables
 deactivate nondestructive
 
-VIRTUAL_ENV="C:\_WorkSpace\01_NoteBook_InDrive\02_TECH\03_Codex\MYNOTEAPP\EngineeringNote-v0.2\.venv"
+VIRTUAL_ENV="C:\_WorkSpace\01_NoteBook_InDrive\02_TECH\03_Codex\MYNOTEAPP\EngineeringNote-v0.2.1\.venv"
 export VIRTUAL_ENV
 
 _OLD_VIRTUAL_PATH="$PATH"

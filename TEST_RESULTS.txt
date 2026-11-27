@@ -1,5 +1,6 @@
-EngineeringNote v0.2
-PASS: JavaScript syntax and Python compile.
-PASS: Headless Chromium with mocked HTTP storage and PDF page metadata: literal a_1, space commit, undo to raw including space, redo, closing parenthesis subscript, combined subsup, nested power, tau;;, floating toolbar visibility, structural vector/dot/ddot nesting and toggle, undo/redo, bold/underline/strike export, ddot LaTeX parse, lecture start clock.
-PASS: Mock PDF overlay pointer drag -> 1 ref / 1 mark; F2 double -> 2 / 1; copy/paste -> 3 / 1; delete one -> 2 / 1; delete remaining -> 0 / 0; undo -> 2 / 1; redo -> 0 / 0.
-LIMIT: Chromium policy blocks localhost navigation in this environment. Mocked frontend tests do not establish Windows Chrome/Edge or IME behavior or live HTTP integration. Previous v0.1 backend API tests are separate; server change here is port/version only. Full regression not performed.
+EngineeringNote v0.2.1
+PASS: Headless Chromium using mocked API: title format, compact simple subscript vs unchanged parenthesized base, formula structure, floating explanation button, source selected inside math slot, plain text and whole formula, explanation typing, reference click / Ctrl+click jump, undo/redo, save/load through editor state, reference copy/paste, final reference deletion preserving source and undo restoration. No page errors in this test.
+PASS: v0.2 script entry, undo/redo, grouped exponent, tau;;, engineering accent toggle and nesting, ordinary formatting, ddot import, lecture clock, PDF reference creation / F2 double / copy / deletion / undo/redo tested again in mock Chromium.
+LIMIT: No live Windows/Chrome/Edge/IME test; no full regression or real local HTTP UI test. Save/load test uses in-memory state, not a restart of the real Windows server. LaTeX export labels verified as strings; actual TeX compilation and interactive links in exported HTML were not tested. Cross-note internal links unsupported.
+
+Shortcut patch: Ctrl+Alt+E actual Chromium key input on math variable selection, tooltip and existing reference undo/redo, copy/delete, persistence test passed.
