@@ -1,7 +1,7 @@
-EngineeringNote v0.2.3
-- JavaScript syntax and Python compilation: PASS
-- Chromium mock API: real CDP IME composition (single and multi-character), continued typing after mouse page navigation without refocus, English/numeric automatic page tags, mismatched final composition data, cancelled composition, auto-tag disabled: PASS
-- Folder UI: create, move by dialog, drag/drop, new note in folder, rehydrate persisted state, rename, delete folder without deleting notes: PASS
-- Actual Windows IME / Chrome / Edge and full regression suite not tested. HTTP navigation blocked by test environment; editor tests used in-memory mocked API. Folder fields stored in existing state schema; server backup includes notes.json unchanged.
-
-Additional revision: Chromium mock API real keyboard tests PASS for x_1, 2^n+1, x_i-1, a_1^n+1, a^n+1_i-1, (x+y)_i, x^{n + 1}, x^-2; no visible commit space; original text+space on undo; redo; typing after commit; second Space inserts actual space; grouped power; incomplete expression remains literal; mid-text suffix preserved. All existing IME and folder tests rerun and passed.
+EngineeringNote v0.3 validation
+- JavaScript syntax checks (app.html inline scripts + app-extra.js): PASS
+- Python compile server.py: PASS
+- Chromium about:blank with mocked XHR/fetch: /int and /sum cycle, normal typing after bare integral, bound editing, ;; math mode entry/exit, tau;; inside mode, selected fraction 3-state cycle, brace 3-state cycle, /cases and add row, cases LaTeX import, sketch canvas with coordinate axes + Enter insertion, PDF selected text Ctrl+Alt+E: exercised successfully.
+- Mock file picker + writable handle: one picker, two writes to same handle; second content updated. Actual File System Access API, disk picker, and persistent permissions not tested due browser policy. IndexedDB handle restoration on Windows not tested.
+- Actual local Python server: PNG store and retrieve verified.
+- Windows Chrome/Edge, hardware pen, IME, full regression, real PDF UI not verified. No standalone nested-fraction shorthand was added; existing fraction structure and selection wrapping can be nested.

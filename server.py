@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.fail(e)
 
 if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.2.3 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.3 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass

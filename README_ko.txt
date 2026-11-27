@@ -1,3 +1,5 @@
+EngineeringNote v0.3 — 새 기능은 V0.3_업데이트.txt 참고
+
 EngineeringNote v0.2.3 — 첨자 입력 추가 수정본
 
 실행: 기존 버전을 종료한 후 Start_EngineeringNote.bat. 포트 8764, 저장 경로 %LOCALAPPDATA%\EngineeringNote-v0.1 유지. 업데이트 전 통합 ZIP 백업을 권장합니다.
