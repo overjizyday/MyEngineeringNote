@@ -105,7 +105,9 @@ class Handler(BaseHTTPRequestHandler):
                     with tempfile.TemporaryFile() as f:
                         with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z:
                             for p in [DATA/'notes.json',*DATA.glob('pdf/*.pdf'),*DATA.glob('captures/*.png'),*DATA.glob('logs/*.jsonl')]:
-                                if p.is_file(): z.write(p,p.relative_to(DATA).as_posix())
+                                if p.is_file():
+                                    method=zipfile.ZIP_STORED if p.suffix in ('.pdf','.png') else zipfile.ZIP_DEFLATED
+                                    z.write(p,p.relative_to(DATA).as_posix(),compress_type=method,compresslevel=3)
                         size=f.tell(); f.seek(0); self.send_response(200); self.send_header('Content-Type','application/zip'); self.send_header('Content-Disposition','attachment; filename="EngineeringNote-backup.zip"'); self.send_header('Content-Length',str(size)); self.end_headers()
                         while chunk:=f.read(1024*1024): self.wfile.write(chunk)
             else: self.send({'error':'not found'},code=404)
@@ -174,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.fail(e)
 
 if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.3.1 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.3.4 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
