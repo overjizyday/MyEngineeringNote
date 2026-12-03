@@ -1,4 +1,4 @@
-EngineeringNote v0.3.5 — 변경 사항은 업데이트 진행상황.txt 참고
+EngineeringNote v0.3.6 — 변경 사항은 업데이트 진행상황.txt 참고
 이전 버전의 변경 사항은 V0.3.1_업데이트.txt 참고
 
 EngineeringNote v0.2.3 — 첨자 입력 추가 수정본

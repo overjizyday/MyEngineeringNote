@@ -20,7 +20,7 @@ if not errorlevel 1 goto run
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto fail
 :run
- echo Starting EngineeringNote v0.3.5. Keep this window open.
+ echo Starting EngineeringNote v0.3.6. Keep this window open.
 ".venv\Scripts\python.exe" server.py
 if errorlevel 1 goto fail
 exit /b 0
