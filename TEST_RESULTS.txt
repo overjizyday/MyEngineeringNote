@@ -8,3 +8,13 @@ EngineeringNote v0.3.1 validation (2026-11-27)
   /int Tab and Ctrl+Alt+R Tab cycle regression smoke checks: PASS.
   No page JavaScript errors during the above tests.
 - Local server started on a temporary test port/data directory. Actual browser navigation blocked by environment policy; full PDF/server UI integration, Windows Chrome/Edge, hardware pen and native Korean IME not tested. Full regression not performed.
+
+EngineeringNote v0.4.0 검증 (2026-12-04)
+- python -B -m unittest -v test_cloud test_cloud_browser.BrowserIntegration: 7개 통과.
+- Windows 로컬 모드의 시작, 기존 /state 응답, 별도 HTTP 포트와 데이터 폴더 사용 확인.
+- OpenSSL로 발급한 테스트 인증서의 신뢰 경로를 사용해 HTTPS 로그인, Secure/HttpOnly 쿠키 확인. 무인증, 잘못된 Origin/토큰, 오래된 전체 상태 쓰기 차단 확인.
+- 서로 다른 노트의 동시 수정, 증분 커서, 같은 노트의 충돌 복사본, 삭제와 수정의 충돌, 동일 요청 재전송 및 이력 복구 확인.
+- v0.3.6 형식의 임시 데이터 이전, 약 16 MiB PDF 업로드·다운로드 및 해시, 주석·로그, ZIP 무결성 및 재가져오기 확인. ARM64 장시간 메모리 측정은 수행하지 않았음.
+- 백업의 일간·주간·월간 파일, 세션을 뺀 SQLite 이력 사본, 운영 데이터 교체 전후의 SQLite 롤백 함수 확인. 설치·감시·업데이트 셸은 Git Bash의 bash -n으로 검사.
+- Windows Chrome 두 탭에서 증분 동기화, 연결 차단 상태 편집 및 새로고침, 복구 연결 후 충돌 복사본 확인. 브라우저 조합 이벤트로 한글 입력과 루트 수식, 390px 모바일 반응형 도구 확인.
+- 실기기 검증 대기: Galaxy S22 ARM64 Debian 설치, Android Tailscale IP 바인드·승인된 기기 간 접속, 개인 CA 신뢰 등록, Termux:Boot 재부팅·최초 잠금 해제, 실제 모바일 키보드·핀치·주석, 외부 저장 장치, 셸 업데이트 전체 실패 주입 및 재시작. 개발 중 운영 서버·실제 사용자 자료를 변경하지 않았음.

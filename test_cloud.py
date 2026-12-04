@@ -1,0 +1,235 @@
+from datetime import date
+from contextlib import closing
+import hashlib
+import http.cookiejar
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import ssl
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from zipfile import ZipFile
+
+import pymupdf
+import server
+from cloud_backup import maintain_backups,write_archive
+from cloud_server import CloudHTTP,PASSWORD_ROUNDS,read_config
+from cloud_store import CloudStore
+from manage_release import restore_database
+
+
+class Client:
+    def __init__(self,url):
+        self.url=url
+        self.jar=http.cookiejar.CookieJar()
+        self.client=build_opener(HTTPCookieProcessor(self.jar))
+        self.csrf=None
+
+    def raw(self,path,body=None,csrf=True,origin=None):
+        headers={}
+        if body is not None:
+            headers['Origin']=origin or self.url
+            headers['Content-Type']='application/octet-stream' if isinstance(body,bytes) else 'application/json'
+            if csrf and self.csrf:
+                headers['X-Local-Token']=self.csrf
+            if not isinstance(body,bytes):
+                body=json.dumps(body).encode()
+        with self.client.open(Request(self.url+path,body,headers),timeout=10) as response:
+            return response.read()
+
+    def json(self,*args,**kwargs):
+        return json.loads(self.raw(*args,**kwargs))
+
+    def login(self):
+        self.raw('/auth/login',urlencode({'password':'integration-test-only'}).encode())
+        self.csrf=self.json('/sync/session')['csrf']
+        return self
+
+    def change(self,client,op,key,base,value):
+        return self.json('/sync',{'client':client,'ops':[dict(op=op,id=key,kind='note',base=base,value=value)]})['results'][0]
+
+
+class CloudIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'data'
+        server.configure_data(self.root)
+        salt=b'test-salt-private'
+        digest=hashlib.pbkdf2_hmac('sha256',b'integration-test-only',salt,PASSWORD_ROUNDS).hex()
+        (self.root/'password.json').write_text(json.dumps({'salt':salt.hex(),'hash':digest}))
+        self.db=CloudStore(self.root/'cloud.sqlite3')
+        self.db.import_initial({'docs':[self.note('a','old'),self.note('b','other')], 'folders':[{'id':'folder','name':'기존 폴더'}]})
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        self.url=f'http://127.0.0.1:{port}'
+        self.config={'bind':'127.0.0.1','origin':self.url,'port':port,'data_dir':str(self.root),'backup_dir':str(self.root/'backups')}
+        self.http=CloudHTTP(self.config,self.db)
+        self.thread=threading.Thread(target=self.http.serve_forever,daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.http.shutdown();self.http.server_close();self.thread.join()
+
+    @staticmethod
+    def note(id,value):
+        return {'id':id,'title':id,'html':value,'folderId':'folder'}
+
+    def fails(self,status,fn):
+        with self.assertRaises(HTTPError) as e:
+            fn()
+        self.assertEqual(e.exception.code,status)
+
+    def test_login_csrf_and_legacy_state(self):
+        anonymous=Client(self.url)
+        self.fails(401,lambda:anonymous.raw('/state'))
+        self.fails(401,lambda:anonymous.raw('/sync/admin'))
+        self.assertIn(b'/cloud.js',anonymous.raw('/cloud-shell'))
+        self.assertNotIn(b'__LOCAL_TOKEN__',anonymous.raw('/cloud-shell'))
+        c=Client(self.url).login()
+        self.fails(403,lambda:c.raw('/log',{},csrf=False))
+        self.fails(403,lambda:c.raw('/log',{},origin='https://unrelated.invalid'))
+        self.fails(409,lambda:c.raw('/state',{'docs':[self.note('a','overwrite')]}))
+        self.assertEqual(c.json('/sync/admin')['notes'],2)
+        c.json('/auth/logout',{})
+        self.fails(401,lambda:c.raw('/sync/admin'))
+
+    def test_incremental_concurrency_replay_and_recovery(self):
+        a,b=Client(self.url).login(),Client(self.url).login()
+        head=a.json('/sync?client=a')
+        self.assertTrue(head['reset'])
+        a.change('a','x','a',1,self.note('a','changed A'))
+        b.change('b','y','b',1,self.note('b','changed B'))
+        diff=b.json('/sync?client=b&since='+str(head['cursor']))
+        self.assertEqual({r['id'] for r in diff['entities']},{'a','b'})
+        conflict=b.change('b','stale','a',1,self.note('a','offline draft'))
+        self.assertEqual(conflict['status'],'conflict')
+        self.assertEqual(conflict['copy']['value']['html'],'offline draft')
+        self.assertEqual(conflict,b.change('b','stale','a',1,self.note('a','offline draft')))
+        self.fails(400,lambda:b.change('b','stale','a',1,self.note('a','changed request')))
+        deletion=b.change('b','deletion','a',1,None)
+        self.assertEqual(deletion['status'],'conflict')
+        self.assertEqual(deletion['entity']['value']['html'],'changed A')
+        a.change('a','delete','b',2,None)
+        result=b.change('b','edit_deleted','b',2,self.note('b','kept after deletion'))
+        self.assertEqual(result['copy']['value']['html'],'kept after deletion')
+        history=a.json('/sync/history?id=a')
+        recovered=a.json('/sync/recover',{'id':'a','seq':history[-1]['seq']})
+        self.assertEqual(recovered['value']['html'],'old')
+        reopened=CloudStore(self.root/'cloud.sqlite3')
+        self.assertIn('changed A',[d['html'] for d in reopened.state()['docs']])
+
+    def test_migration_pdf_marks_logs_backup_and_restore(self):
+        c=Client(self.url).login()
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((50,60),'asset')
+            pdf.embfile_add('payload',os.urandom(16*1024**2))
+            raw=pdf.tobytes()
+        key=hashlib.sha256(raw).hexdigest()
+        self.assertEqual(c.json('/upload',raw),{'id':key,'pages':1})
+        self.assertEqual(c.raw('/original?id='+key),raw)
+        self.assertTrue(c.json('/page?id='+key+'&p=1')['words'])
+        note={**self.note('a','notes'), 'pdfs':[{'id':key,'name':'test','marks':[{'type':'rect','id':'mark'}]}]}
+        c.change('client','mark','a',1,note)
+        self.assertEqual(c.json('/state')['state']['docs'][0]['pdfs'][0]['marks'][0]['id'],'mark')
+        event={'session':'lecture','events':[{'id':'log1','type':'lecture_start'}]}
+        c.json('/log',event);c.json('/log',event)
+        self.assertEqual(len(c.raw('/logs?session=lecture').splitlines()),1)
+        raw_zip=c.raw('/backup')
+        with ZipFile(io.BytesIO(raw_zip)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read('pdf/'+key+'.pdf'),raw)
+        restored=c.json('/sync/import',raw_zip)
+        self.assertEqual(restored['assets']['pdf/'+key+'.pdf'],key)
+        self.assertTrue(c.json('/sync/import',raw_zip)['duplicate'])
+        dest=maintain_backups(self.db,self.root,self.config)
+        self.assertEqual(dest.name,'daily-'+date.today().isoformat()+'.zip')
+        self.assertEqual(len(list(dest.parent.glob('*.zip'))),5)
+        with closing(sqlite3.connect(dest.with_suffix('.sqlite3'))) as archive_db:
+            self.assertEqual(archive_db.execute('select count(*) from sessions').fetchone()[0],0)
+            self.assertGreater(archive_db.execute('select count(*) from changes').fetchone()[0],0)
+        unsafe=io.BytesIO()
+        with ZipFile(unsafe,'w') as z:
+            z.writestr('notes.json','{"docs":[]}');z.writestr('../bad','unsafe name')
+        self.fails(400,lambda:c.json('/sync/import',unsafe.getvalue()))
+
+    def test_reject_public_and_cleartext_remote_config(self):
+        path=self.root/'settings.json'
+        for bind in ('0.0.0.0','192.168.0.1','100.100.100.100'):
+            path.write_text(json.dumps({'bind':bind,'origin':'http://example.invalid'}))
+            with self.assertRaises(ValueError):
+                read_config(path)
+
+    def test_update_database_rollback(self):
+        snap=Path(self.tmp.name)/'before-update.sqlite3'
+        with self.db.connection() as source:
+            target=sqlite3.connect(snap)
+            source.backup(target)
+            target.close()
+        c=Client(self.url).login()
+        c.change('admin','experimental','a',1,self.note('a','post-update'))
+        with server.LOCK:
+            restore_database(self.root,snap)
+        self.assertIn('old',[d['html'] for d in CloudStore(self.root/'cloud.sqlite3').state()['docs']])
+
+    def test_tls_and_local_runtime(self):
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        url=f'http://127.0.0.1:{port}'
+        process=subprocess.Popen([sys.executable,'-B','server.py','--no-browser','--port',str(port),
+                                  '--data',str(self.root/'local-mode')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(50):
+                try:
+                    with urlopen(url,timeout=2) as response:
+                        self.assertIn(b'v0.4.0',response.read())
+                    break
+                except OSError:
+                    time.sleep(.08)
+            else:
+                self.fail('Windows local mode did not start')
+            self.assertIsNone(Client(url).json('/state')['state'])
+        finally:
+            process.terminate();process.wait(timeout=10)
+        git_openssl=Path('C:/Program Files/Git/usr/bin/openssl.exe')
+        engine=shutil.which('openssl') or (str(git_openssl) if git_openssl.is_file() else None)
+        if not engine:
+            self.skipTest('Local mode passed, OpenSSL unavailable for the TLS fixture')
+        cert=Path(self.tmp.name)/'test.crt';key=Path(self.tmp.name)/'test.key'
+        subprocess.run([engine,'req','-x509','-nodes','-newkey','rsa:2048','-keyout',str(key),'-out',str(cert),'-days','1',
+                        '-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],capture_output=True,check=True,timeout=20)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        origin=f'https://localhost:{port}'
+        cfg={**self.config,'origin':origin,'port':port,'cert':str(cert),'key':str(key)}
+        https=CloudHTTP(cfg,self.db)
+        thread=threading.Thread(target=https.serve_forever,daemon=True);thread.start()
+        try:
+            context=ssl.create_default_context(cafile=str(cert))
+            request=Request(origin+'/auth/login',urlencode({'password':'integration-test-only'}).encode(),{'Origin':origin})
+            # Leave the redirect unfollowed to inspect the cookie that was issued over TLS.
+            import http.client
+            with closing(http.client.HTTPSConnection('localhost',port,context=context,timeout=5)) as connection:
+                connection.request('POST','/auth/login',request.data,dict(request.header_items()))
+                response=connection.getresponse()
+                self.assertEqual(response.status,303)
+                self.assertIn('Secure',response.getheader('Set-Cookie'))
+                self.assertIn('HttpOnly',response.getheader('Set-Cookie'))
+        finally:
+            https.shutdown();https.server_close();thread.join()
+
+
+if __name__=='__main__':
+    unittest.main()

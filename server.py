@@ -6,9 +6,17 @@ from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
 
 ROOT=Path(__file__).resolve().parent
-parser=argparse.ArgumentParser(); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true'); args=parser.parse_args()
-DATA=args.data.resolve(); DATA.mkdir(parents=True,exist_ok=True)
-for folder in ('pdf','captures','logs'): (DATA/folder).mkdir(exist_ok=True)
+VERSION='0.4.0'
+parser=argparse.ArgumentParser(); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true')
+args=None
+DATA=None
+
+def configure_data(path):
+    global DATA
+    DATA=Path(path).expanduser().resolve()
+    DATA.mkdir(parents=True,exist_ok=True)
+    for folder in ('pdf','captures','logs'):
+        (DATA/folder).mkdir(exist_ok=True)
 TOKEN=secrets.token_hex(24); LOCK=threading.RLock(); PDF_LOCK=threading.RLock(); HEX=re.compile(r'^[a-f0-9]{64}$'); ID=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
 MAX_UPLOAD=350*1024*1024
 
@@ -176,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.fail(e)
 
 if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v0.3.6 | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
+    args=parser.parse_args()
+    configure_data(args.data)
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler); url=f'http://127.0.0.1:{args.port}/'; print(f'EngineeringNote v{VERSION} | {url}\nData: {DATA}\nKeep this window open. Ctrl+C to stop.',flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass

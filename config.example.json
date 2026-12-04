@@ -1,0 +1,20 @@
+{
+  "bind": "127.0.0.1",
+  "origin": "https://localhost:8764",
+  "port": 8764,
+  "data_dir": "~/EngineeringNote-data",
+  "cert": "~/.config/engineeringnote/server.crt",
+  "key": "~/.config/engineeringnote/server.key",
+  "backup_dir": "~/EngineeringNote-data/backups",
+  "external_backup_dir": null,
+  "automatic_backup": true,
+  "backup_interval_hours": 24,
+  "backup_check_seconds": 3600,
+  "daily_keep": 7,
+  "weekly_keep": 4,
+  "monthly_keep": 6,
+  "max_archive_mib": 1024,
+  "update_ref": "main",
+  "update_mode": "manual",
+  "tls_ca": null
+}
