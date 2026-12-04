@@ -26,8 +26,8 @@ from urllib.parse import parse_qs, urlsplit
 import server as legacy
 from cloud_backup import backup, file_hash, import_archive, maintain_backups, verified_backup
 from cloud_store import CloudStore, encode, stamp
+from cloud_transport import DEFAULT_PORT, http_origin, ip_literal, server_url, source_allowed, tailnet_address
 
-TAILNET=(ipaddress.ip_network('100.64.0.0/10'),ipaddress.ip_network('fd7a:115c:a1e0::/48'))
 SESSION_AGE=7*24*3600
 PASSWORD_ROUNDS=600_000
 ROOT=legacy.ROOT
@@ -36,23 +36,25 @@ ROOT=legacy.ROOT
 def read_config(path):
     config=json.loads(Path(path).expanduser().read_text(encoding='utf-8'))
     config['bind']=os.getenv('EN_CLOUD_BIND',config.get('bind','127.0.0.1'))
-    config['origin']=os.getenv('EN_CLOUD_ORIGIN',config.get('origin','https://localhost:8764')).rstrip('/')
-    address=ipaddress.ip_address(config['bind'])
-    origin=urlsplit(config['origin'])
-    loopback=address.is_loopback and origin.hostname in ('localhost','127.0.0.1','::1')
-    if not address.is_loopback and not any(address in net for net in TAILNET):
+    address=ip_literal(config['bind'])
+    if address is None or not(address.is_loopback or tailnet_address(address)):
         raise ValueError('클라우드 서버는 루프백 또는 Tailscale 주소에만 바인드할 수 있습니다.')
-    if not origin.hostname or origin.username or origin.password or origin.path or origin.query or origin.fragment:
-        raise ValueError('origin은 스킴, 호스트, 포트만 지정하세요.')
-    if origin.scheme!='https' and not(loopback and origin.scheme=='http'):
-        raise ValueError('루프백 테스트 이외에는 HTTPS가 필요합니다.')
+    default_origin=http_origin(address,int(config.get('port',DEFAULT_PORT)))
+    config['origin']=server_url(os.getenv('EN_CLOUD_ORIGIN',config.get('origin',default_origin)))
+    origin=urlsplit(config['origin'])
+    origin_port=origin.port or (443 if origin.scheme=='https' else 80)
+    config['port']=int(config.get('port',origin_port))
+    if not 1<=config['port']<=65535:
+        raise ValueError('서버 포트는 1~65535 사이여야 합니다.')
+    if origin.scheme=='http' and (config['port']!=origin_port or (
+            not(address.is_loopback and origin.hostname=='localhost') and ip_literal(origin.hostname)!=address)):
+        raise ValueError('HTTP 접속 주소의 IP와 포트가 바인드 설정과 일치해야 합니다.')
     if origin.scheme=='https' and not(config.get('cert') and config.get('key')):
         raise ValueError('TLS 인증서와 키를 설정하세요.')
     config['data_dir']=str(Path(config.get('data_dir','~/EngineeringNote-data')).expanduser().resolve())
     if Path(config['data_dir']).is_relative_to(ROOT):
         raise ValueError('클라우드 데이터는 프로그램 폴더 밖에 저장하세요.')
     config.setdefault('backup_dir',str(Path(config['data_dir'])/'backups'))
-    config.setdefault('port',origin.port or (443 if origin.scheme=='https' else 80))
     return config
 
 
@@ -87,7 +89,8 @@ def app_sources():
     return shell.encode(),core.encode()
 
 
-LOGIN='''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EngineeringNote 개인 서버</title><main style="max-width:30rem;margin:12vh auto;padding:1rem;font:1rem system-ui"><h1>EngineeringNote 개인 서버</h1><form method="post" action="/auth/login"><label>비밀번호 <input type="password" name="password" autocomplete="current-password" required maxlength="256"></label> <button>로그인</button></form></main></html>'''
+# A same-origin form POST must include Origin even with the global no-referrer default.
+LOGIN='''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="referrer" content="same-origin"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EngineeringNote 개인 서버</title><main style="max-width:30rem;margin:12vh auto;padding:1rem;font:1rem system-ui"><h1>EngineeringNote 개인 서버</h1><form method="post" action="/auth/login"><label>비밀번호 <input type="password" name="password" autocomplete="current-password" required maxlength="256"></label> <button>로그인</button></form></main></html>'''
 
 
 class CloudHTTP(legacy.ThreadingHTTPServer):
@@ -100,6 +103,8 @@ class CloudHTTP(legacy.ThreadingHTTPServer):
         self.store=store
         self.shell,self.core=app_sources()
         self.secure=config['origin'].startswith('https://')
+        self.listener=address
+        self.cookie_name='engineering_session' if self.secure else 'engineering_session_http'
         self.host=urlsplit(config['origin']).netloc
         self.started=time.monotonic()
         self.errors=deque(maxlen=20)
@@ -122,6 +127,9 @@ class CloudHTTP(legacy.ThreadingHTTPServer):
         if self.tls:
             connection=self.tls.wrap_socket(connection,server_side=True,do_handshake_on_connect=False)
         return connection,address
+
+    def session_id(self,token):
+        return digest_token(token if self.secure else 'http:'+token)
 
     def run_backup(self):
         with self.backup_lock:
@@ -186,22 +194,22 @@ class CloudHandler(legacy.Handler):
             pass
 
     def host_guard(self):
-        addr=ipaddress.ip_address(self.client_address[0])
-        if self.headers.get('Host')!=self.server.host or not(addr.is_loopback or any(addr in net for net in TAILNET)):
+        if self.headers.get_all('Host')!=[self.server.host] or not source_allowed(
+                self.server.listener,self.client_address[0],self.server.secure):
             raise HTTPError(403,'개인 서버 주소를 확인하세요.')
 
     def origin_guard(self):
-        if self.headers.get('Origin')!=self.server.config['origin']:
+        if self.headers.get_all('Origin')!=[self.server.config['origin']]:
             raise HTTPError(403,'요청 출처가 일치하지 않습니다.')
 
     def guard(self,write=False):
         self.host_guard()
         if not hasattr(self,'session'):
             cookies=SimpleCookie(self.headers.get('Cookie',''))
-            cookie=cookies.get('engineering_session')
+            cookie=cookies.get(self.server.cookie_name)
             with self.server.store.connection() as db:
                 self.session=db.execute('SELECT * FROM sessions WHERE id=? AND expires>?',(
-                    digest_token(cookie.value) if cookie else '',int(time.time()))).fetchone()
+                    self.server.session_id(cookie.value) if cookie else '',int(time.time()))).fetchone()
         if not self.session:
             raise HTTPError(401,'로그인이 필요합니다.')
         if write:
@@ -238,8 +246,8 @@ class CloudHandler(legacy.Handler):
         token=secrets.token_urlsafe(32)
         with self.server.store.connection(True) as db:
             db.execute('DELETE FROM sessions WHERE expires<=?',(int(time.time()),))
-            db.execute('INSERT INTO sessions VALUES(?,?,?)',(digest_token(token),secrets.token_urlsafe(32),int(time.time())+SESSION_AGE))
-        self.redirect('/',f'engineering_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_AGE}')
+            db.execute('INSERT INTO sessions VALUES(?,?,?)',(self.server.session_id(token),secrets.token_urlsafe(32),int(time.time())+SESSION_AGE))
+        self.redirect('/',f'{self.server.cookie_name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_AGE}')
 
     def size(self,limit):
         length=int(self.headers.get('Content-Length','0'))

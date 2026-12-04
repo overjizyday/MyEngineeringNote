@@ -4,14 +4,13 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-import ssl
 import time
-from urllib.request import urlopen
 
 import server
 from cloud_server import read_config
 from cloud_store import stamp
 from cloud_backup import copy_file
+from cloud_transport import direct_opener
 
 
 def restore_database(root,snapshot):
@@ -24,6 +23,19 @@ def restore_database(root,snapshot):
     for name in ('cloud.sqlite3-wal','cloud.sqlite3-shm'):
         (root/name).unlink(missing_ok=True)
     copy_file(snapshot,root/'cloud.sqlite3')
+
+
+def check_health(config):
+    origin=config['origin']
+    opener=direct_opener(origin,ca=config.get('tls_ca'))
+    for _ in range(24):
+        try:
+            with opener.open(origin+'/login',timeout=2) as response:
+                if response.status==200 and b'EngineeringNote' in response.read(8192):
+                    return
+        except OSError:
+            time.sleep(1)
+    raise SystemExit('개인 서버 응답 확인 실패')
 
 
 def main():
@@ -59,16 +71,7 @@ def main():
             if conn.execute('PRAGMA integrity_check').fetchone()[0]!='ok':
                 raise SystemExit('SQLite 무결성 검사 실패')
     elif args.action=='health':
-        ca=config.get('tls_ca')
-        context=ssl.create_default_context(cafile=str(Path(ca).expanduser()) if ca else None)
-        for _ in range(24):
-            try:
-                with urlopen(config['origin']+'/login',timeout=2,context=context) as response:
-                    if response.status==200 and b'EngineeringNote' in response.read(8192):
-                        return
-            except OSError:
-                time.sleep(1)
-        raise SystemExit('서버 HTTPS 상태 확인 실패')
+        check_health(config)
     else:
         root.mkdir(parents=True,exist_ok=True)
         server.atomic(root/'update-status.json',json.dumps({'at':stamp(),'state':args.value,'release':args.detail},ensure_ascii=False).encode())

@@ -3,12 +3,20 @@
 (()=>{
 const settings=['recent','aliases','smart','smartRules','enKeys','templates','symbols','glossary','versions'];
 const keyOf=x=>x.kind+':'+x.id;
-const uuid=()=>crypto.randomUUID();
+function uuid(){
+ if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+ // getRandomValues is available on ordinary HTTP. Keep cryptographic IDs for sync and retry.
+ const bytes=crypto.getRandomValues(new Uint8Array(16));
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const s=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+ return [s.slice(0,8),s.slice(8,12),s.slice(12,16),s.slice(16,20),s.slice(20)].join('-');
+}
 const clone=x=>structuredClone(x);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const status=document.getElementById('saveStatus');
 status.setAttribute('role','status');
-let db,client,work,shadow=new Map(),booting=true,timer=0,inflight=null,failure=0,conflict=false,authed=false;
+const cacheOwner=uuid();
+let db,client,cacheKey,work,shadow=new Map(),booting=true,timer=0,inflight=null,failure=0,conflict=false,authed=false;
 let saveChain=Promise.resolve();
 const normalize=(kind,value)=>{
  if(value==null)return null;
@@ -19,38 +27,68 @@ const normalize=(kind,value)=>{
 };
 function openDatabase(){
  return new Promise((resolve,reject)=>{
-  const request=indexedDB.open('engineeringnote-cloud',1);
-  request.onupgradeneeded=()=>request.result.createObjectStore('clients');
-  request.onsuccess=()=>resolve(request.result);
+  const request=indexedDB.open('engineeringnote-cloud',2);
+  request.onupgradeneeded=event=>{
+   if(event.oldVersion===0)request.result.createObjectStore('clients');
+   request.result.createObjectStore('leases');
+  };
+  request.onsuccess=()=>{request.result.onversionchange=()=>request.result.close();resolve(request.result)};
+  request.onblocked=()=>reject(Error('이전 버전의 탭이 기기 저장소를 사용 중입니다.'));
   request.onerror=()=>reject(request.error);
  });
 }
 function dbRequest(mode,fn){
+ if(!db)return Promise.resolve();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction('clients',mode),req=fn(tx.objectStore('clients'));
   tx.oncomplete=()=>resolve(req.result);
   tx.onabort=tx.onerror=()=>reject(tx.error||req.error);
  });
 }
-async function claimClient(candidate){
- if(!navigator.locks)return sessionStorage.getItem('enCloudClient')||uuid();
- return new Promise(resolve=>{
-  navigator.locks.request('engineeringnote:'+candidate,{ifAvailable:true},async lock=>{
-   if(!lock){resolve(await claimClient(uuid()));return}
-   resolve(candidate);
-   await new Promise(done=>window.addEventListener('pagehide',done,{once:true}));
-  }).catch(()=>resolve(uuid()));
+// Serialize tab ownership in IndexedDB, including browsers without secure-context Web Locks.
+function cacheLease(key,snapshot){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['leases','clients'],'readwrite'),leases=tx.objectStore('leases'),request=leases.get(key);
+  let accepted=false;
+  request.onsuccess=()=>{
+   const lease=request.result;
+   const releaseKey='enCloudReleased:'+key;
+   if(lease?.owner!==cacheOwner){
+    if(snapshot)return;
+    if(lease&&lease.expires>Date.now()&&readStorage('localStorage',releaseKey)!==lease.owner)return;
+   }
+   if(!snapshot)writeStorage('localStorage',releaseKey,'');
+   leases.put({owner:cacheOwner,expires:Date.now()+600000},key);
+   if(snapshot)tx.objectStore('clients').put(snapshot,key);
+   accepted=true;
+  };
+  tx.oncomplete=()=>resolve(accepted);
+  tx.onabort=tx.onerror=()=>reject(tx.error||request.error);
  });
 }
+async function claimCache(candidate){
+ if(db)while(!await cacheLease(candidate))candidate=uuid();
+ cacheKey=candidate;
+ writeStorage('sessionStorage','enCloudClient',cacheKey);
+ writeStorage('localStorage','enCloudLastClient',cacheKey);
+}
 function durable(){
+ if(!db)return Promise.resolve();
  const snapshot=clone(work);
- const task=saveChain.catch(()=>{}).then(()=>dbRequest('readwrite',table=>table.put(snapshot,client)));
+ const task=saveChain.catch(()=>{}).then(async()=>{
+  // Keep the API client ID stable so that replay remains idempotent after an expired cache lease.
+  if(!await cacheLease(cacheKey,snapshot)){
+   await claimCache(uuid());
+   await cacheLease(cacheKey,snapshot);
+  }
+ });
  saveChain=task;
  task.catch(()=>setStatus('동기화 실패 · 기기 저장 공간 확인'));
  return task;
 }
 function setStatus(text){
  const saved=work?.lastSaved?new Date(work.lastSaved):null;
+ if(!db&&!booting)text=text.replace('이 기기에 저장','메모리에만 보관')+' · 로컬 저장 제한';
  status.textContent=text+(saved&&text.includes('완료')?' '+saved.toLocaleTimeString('ko-KR',{hour12:false}):'');
  status.title=saved?'현재 노트의 최근 서버 저장 '+saved.toLocaleString('ko-KR'):text;
 }
@@ -284,7 +322,7 @@ function adminUI(){
   }
  }),tools);
  textButton('로그인 화면',()=>window.open('/login','_blank','noopener'),tools);
- textButton('로그아웃',show(async()=>{await flush();await post('/auth/logout',{});await dbRequest('readwrite',table=>table.delete(client));location.assign('/login')}),tools);
+ textButton('로그아웃',show(async()=>{await flush();await post('/auth/logout',{});await dbRequest('readwrite',table=>table.delete(cacheKey));location.assign('/login')}),tools);
  textButton('닫기',()=>dlg.close(),tools);
  textButton('서버 관리',()=>{dlg.showModal();info()},$('enLogs').parentElement);
 }
@@ -305,13 +343,16 @@ function mobileUI(){
  pane.addEventListener('touchend',()=>{if(start&&Math.abs(scale-1)>.08)window.EN_ZOOM_PDF(scale);start=0},{passive:true});
  pane.addEventListener('touchcancel',()=>{start=0},{passive:true});
 }
+function readStorage(which,key){try{return window[which].getItem(key)}catch{return null}}
+function writeStorage(which,key,value){try{window[which].setItem(key,value)}catch{}}
 async function start(){
- if(!isSecureContext)throw Error('HTTPS가 필요합니다.');
- db=await openDatabase();
- client=await claimClient(sessionStorage.getItem('enCloudClient')||localStorage.getItem('enCloudLastClient')||uuid());
- sessionStorage.setItem('enCloudClient',client);localStorage.setItem('enCloudLastClient',client);
- const saved=await dbRequest('readonly',table=>table.get(client));
+ const candidate=readStorage('sessionStorage','enCloudClient')||readStorage('localStorage','enCloudLastClient')||uuid();
+ let saved;
+ try{db=await openDatabase();await claimCache(candidate);saved=await dbRequest('readonly',table=>table.get(cacheKey))}
+ catch{db=null;await claimCache(candidate)}
+ window.addEventListener('pagehide',()=>writeStorage('localStorage','enCloudReleased:'+cacheKey,cacheOwner));
  work=saved||{active:null,cursor:null,entities:{},out:[],logs:[],lastSaved:null};
+ client=work.syncClient||cacheKey;work.syncClient=client;
  try{await session();await pull()}
  catch(err){
   if(!saved){if(err.auth){location.replace('/login');return}throw err}
@@ -332,7 +373,7 @@ async function start(){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(0)});
  editor.addEventListener('focusout',()=>schedule(0));
  $('docTitle').addEventListener('focusout',()=>schedule(0));
- if(navigator.serviceWorker)navigator.serviceWorker.register('/cloud-sw.js').catch(()=>setStatus('오프라인 앱 설치 실패'));
+ if(window.isSecureContext&&navigator.serviceWorker)navigator.serviceWorker.register('/cloud-sw.js').catch(()=>setStatus('오프라인 앱 설치 실패'));
  schedule(0);
 }
 function initialSafeHTML(html){

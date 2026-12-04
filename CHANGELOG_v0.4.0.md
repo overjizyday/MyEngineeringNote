@@ -1,4 +1,12 @@
-# EngineeringNote v0.4.0
+# EngineeringNote v0.4 업데이트
+
+## v0.4.1
+
+- Tailscale 전용 HTTP 8763을 개인 서버 기본값으로 제공합니다. 선택형 HTTPS와 비밀번호 로그인, 세션 인증, Host·Origin·요청 토큰 검사, 로그인 제한을 유지합니다.
+- HTTP에서도 IndexedDB 대기열과 재연결 동기화를 지원합니다. 화면 캐시를 통한 오프라인 새로고침은 보안 컨텍스트에서 지원합니다.
+- 설치·전환 명령, Windows 자료 이전, 업데이트 상태 확인에 Tailscale HTTP를 지원합니다.
+
+## v0.4.0
 
 - Windows 로컬 모드에 별도 개인 서버 접속 방식을 추가했습니다.
 - 개인 서버는 SQLite WAL, 노트별 revision, 증분 동기화, 충돌 복사본·복구 이력과 중복 요청 처리를 지원합니다.

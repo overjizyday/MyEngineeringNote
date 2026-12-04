@@ -7,27 +7,17 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-import ssl
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPSHandler
+from urllib.parse import urlencode
+from urllib.request import Request, HTTPCookieProcessor
 import webbrowser
 from zipfile import ZipFile
 
-
-def server_url(value):
-    value=value.strip().rstrip('/')
-    url=urlsplit(value)
-    local=url.hostname in ('localhost','127.0.0.1','::1')
-    if not url.hostname or url.username or url.password or url.path or url.query or url.fragment or (
-        url.scheme!='https' and not(local and url.scheme=='http')
-    ):
-        raise ValueError('HTTPS 개인 서버 주소를 입력하세요.')
-    return value
+from cloud_transport import direct_opener, server_url
 
 
 def migrate(args):
     from cloud_backup import verified_backup,write_archive
-    url=server_url(args.server or input('개인 서버 HTTPS 주소: '))
+    url=server_url(args.server or input('개인 서버 접속 주소: '))
     root=args.data.expanduser().resolve()
     with (root/'notes.json').open(encoding='utf-8') as stream:
         state=json.load(stream)
@@ -45,8 +35,7 @@ def migrate(args):
                 for block in iter(lambda:src.read(1024**2),b''):
                     digest.update(block)
             hashes[entry.filename]=digest.hexdigest()
-    context=ssl.create_default_context(cafile=str(args.ca) if args.ca else None)
-    opener=build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()),HTTPSHandler(context=context))
+    opener=direct_opener(url,HTTPCookieProcessor(http.cookiejar.CookieJar()),ca=args.ca)
     password=getpass.getpass('서버 비밀번호: ')
     origin={'Origin':url}
     with opener.open(Request(url+'/auth/login',urlencode({'password':password}).encode(),origin),timeout=15):
@@ -72,7 +61,7 @@ def main():
     parser.add_argument('--open',action='store_true',help='브라우저에서 개인 서버 열기')
     args=parser.parse_args()
     if args.open:
-        webbrowser.open(server_url(args.server or os.getenv('EN_CLOUD_ORIGIN') or input('개인 서버 HTTPS 주소: ')))
+        webbrowser.open(server_url(args.server or os.getenv('EN_CLOUD_ORIGIN') or input('개인 서버 접속 주소: ')))
     else:
         migrate(args)
 

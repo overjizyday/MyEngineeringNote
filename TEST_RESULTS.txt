@@ -18,3 +18,9 @@ EngineeringNote v0.4.0 검증 (2026-12-04)
 - 백업의 일간·주간·월간 파일, 세션을 뺀 SQLite 이력 사본, 운영 데이터 교체 전후의 SQLite 롤백 함수 확인. 설치·감시·업데이트 셸은 Git Bash의 bash -n으로 검사.
 - Windows Chrome 두 탭에서 증분 동기화, 연결 차단 상태 편집 및 새로고침, 복구 연결 후 충돌 복사본 확인. 브라우저 조합 이벤트로 한글 입력과 루트 수식, 390px 모바일 반응형 도구 확인.
 - 실기기 검증 대기: Galaxy S22 ARM64 Debian 설치, Android Tailscale IP 바인드·승인된 기기 간 접속, 개인 CA 신뢰 등록, Termux:Boot 재부팅·최초 잠금 해제, 실제 모바일 키보드·핀치·주석, 외부 저장 장치, 셸 업데이트 전체 실패 주입 및 재시작. 개발 중 운영 서버·실제 사용자 자료를 변경하지 않았음.
+
+EngineeringNote v0.4.1 Tailscale HTTP 검증
+- python -B -m unittest -v test_cloud test_cloud_browser.BrowserIntegration: 9개 통과.
+- 별도 인증서와 보안 컨텍스트 예외 플래그를 사용하지 않은 Chrome에서 Tailscale 형식의 IP와 8763 주소로 비밀번호 폼 로그인, 두 탭의 온라인 필기·자동 동기화, IndexedDB에 보관된 연결 끊김 초안의 재전송을 확인했습니다. Service Worker와 randomUUID가 없는 환경으로 테스트했습니다.
+- IPv4·IPv6 정책, 출발지·Host·Origin·CSRF 차단, HTTP 쿠키 속성, 기존 설정과 비밀번호·노트 보존, HTTP 자료 이전과 업데이트 응답 검사를 확인했습니다. 기존 HTTPS와 Windows 로컬 모드도 회귀 테스트했습니다.
+- 테스트는 격리된 루프백 소켓으로 Tailscale 주소와 출발지를 모의했습니다. 실제 Galaxy S22의 VPN 인터페이스 바인딩과 기기 간 연결은 별도 확인 항목입니다. 설치·실행·업데이트 셸은 Bash 구문 검사를 통과했습니다.

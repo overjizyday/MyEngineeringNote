@@ -68,6 +68,7 @@ case ${1:-status} in
     restart) bash "$source_root/phone_server.sh" stop; bash "$source_root/phone_server.sh" start ;;
     status) pid=$(supervisor_pid) && printf '실행 중 · PID %s\n%s\n' "$pid" "$log" || { echo '중지됨'; exit 1; } ;;
     password) root=$(code_root); exec "$root/.venv/bin/python" "$root/cloud_server.py" --set-password ;;
+    http) exec python3 "$source_root/cloud_transport.py" "$EN_CLOUD_CONFIG" "${2:?갤럭시 Tailscale IP를 지정하세요.}" "${3:-8763}" ;;
     backup) root=$(code_root); exec "$root/.venv/bin/python" "$root/cloud_server.py" --backup "${2:?백업 파일 경로를 지정하세요.}" ;;
-    *) echo '사용법: phone_server.sh start|stop|restart|status|password|backup 경로|supervise' >&2; exit 2 ;;
+    *) echo '사용법: phone_server.sh start|stop|restart|status|password|http IP [포트]|backup 경로|supervise' >&2; exit 2 ;;
 esac

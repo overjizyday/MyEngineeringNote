@@ -22,6 +22,10 @@ fi
 python3 -m venv "$root/.venv"
 "$root/.venv/bin/python" -m pip install -r "$root/requirements.txt"
 mkdir -p "$(dirname -- "$config")"
-if [[ ! -e "$config" ]]; then cp -- "$root/config.example.json" "$config"; fi
+if [[ ! -e "$config" ]]; then
+    ip=${1:-${EN_CLOUD_BIND:-}}
+    if [[ -z "$ip" ]]; then read -r -p '갤럭시 Tailscale IP: ' ip; fi
+    "$root/.venv/bin/python" "$root/cloud_transport.py" "$config" "$ip" --template "$root/config.example.json"
+fi
 echo "설정 파일: $config"
-echo '주소와 TLS 경로를 편집한 뒤 bash phone_server.sh password를 실행하세요.'
+echo '최초 설치라면 bash phone_server.sh password로 비밀번호를 설정하세요.'

@@ -1,6 +1,6 @@
 /* Cache the program only. Private note snapshots and outbox use IndexedDB. */
 'use strict';
-const cacheName='engineeringnote-cloud-shell-040';
+const cacheName='engineeringnote-cloud-shell-041';
 const shell=['/cloud-shell','/cloud.js','/cloud-core.js','/app-extra.js'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(shell))));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

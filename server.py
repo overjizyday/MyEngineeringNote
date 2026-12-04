@@ -6,7 +6,7 @@ from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
 
 ROOT=Path(__file__).resolve().parent
-VERSION='0.4.0'
+VERSION='0.4.1'
 parser=argparse.ArgumentParser(); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true')
 args=None
 DATA=None

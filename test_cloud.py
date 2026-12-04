@@ -3,6 +3,7 @@ from contextlib import closing
 import hashlib
 import http.cookiejar
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
+from argparse import Namespace
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from urllib.request import HTTPCookieProcessor, Request, urlopen
 from zipfile import ZipFile
 
 import pymupdf
@@ -26,14 +29,35 @@ import server
 from cloud_backup import maintain_backups,write_archive
 from cloud_server import CloudHTTP,PASSWORD_ROUNDS,read_config
 from cloud_store import CloudStore
-from manage_release import restore_database
+from manage_release import check_health, restore_database
+from migrate_local_data import migrate
+from cloud_transport import configure_tailnet_http, direct_opener, server_url, source_allowed
+
+
+TEST_TAILNET_IP='100.99.123.1'
+
+
+class SimulatedTailnetHTTP(CloudHTTP):
+    """Use a real HTTP socket but model the private IP attachment in an isolated test."""
+    def server_bind(self):
+        self.server_address=('127.0.0.1',0)
+        super().server_bind()
+
+    def get_request(self):
+        connection,(_,port)=super().get_request()
+        return connection,('100.99.123.2',port)
+
+    def handle_error(self,request,client_address):
+        # Chromium can abandon background proxy connections during the test.
+        if not isinstance(sys.exc_info()[1],ConnectionError):
+            super().handle_error(request,client_address)
 
 
 class Client:
     def __init__(self,url):
         self.url=url
         self.jar=http.cookiejar.CookieJar()
-        self.client=build_opener(HTTPCookieProcessor(self.jar))
+        self.client=direct_opener(url,HTTPCookieProcessor(self.jar))
         self.csrf=None
 
     def raw(self,path,body=None,csrf=True,origin=None):
@@ -61,7 +85,7 @@ class Client:
 
 
 class CloudIntegration(unittest.TestCase):
-    def setUp(self):
+    def setUp(self,tailnet=False):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)/'data'
@@ -73,9 +97,12 @@ class CloudIntegration(unittest.TestCase):
         self.db.import_initial({'docs':[self.note('a','old'),self.note('b','other')], 'folders':[{'id':'folder','name':'기존 폴더'}]})
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        self.url=f'http://127.0.0.1:{port}'
-        self.config={'bind':'127.0.0.1','origin':self.url,'port':port,'data_dir':str(self.root),'backup_dir':str(self.root/'backups')}
-        self.http=CloudHTTP(self.config,self.db)
+        bind=TEST_TAILNET_IP if tailnet else '127.0.0.1'
+        port=8763 if tailnet else port
+        self.url=f'http://{bind}:{port}'
+        self.config={'bind':bind,'origin':self.url,'port':port,'data_dir':str(self.root),'backup_dir':str(self.root/'backups')}
+        listener=SimulatedTailnetHTTP if tailnet else CloudHTTP
+        self.http=listener(self.config,self.db)
         self.thread=threading.Thread(target=self.http.serve_forever,daemon=True)
         self.thread.start()
         self.addCleanup(self.close)
@@ -165,12 +192,69 @@ class CloudIntegration(unittest.TestCase):
             z.writestr('notes.json','{"docs":[]}');z.writestr('../bad','unsafe name')
         self.fails(400,lambda:c.json('/sync/import',unsafe.getvalue()))
 
-    def test_reject_public_and_cleartext_remote_config(self):
+    def test_tailnet_http_address_policy_and_switch(self):
         path=self.root/'settings.json'
-        for bind in ('0.0.0.0','192.168.0.1','100.100.100.100'):
-            path.write_text(json.dumps({'bind':bind,'origin':'http://example.invalid'}))
+        for bind,origin in [('0.0.0.0',f'http://{TEST_TAILNET_IP}:8763'),('192.168.0.1','http://192.168.0.1:8763'),
+                            (TEST_TAILNET_IP,'http://example.invalid'),(TEST_TAILNET_IP,'http://100.99.123.9:8763'),
+                            (TEST_TAILNET_IP,f'http://{TEST_TAILNET_IP}:8764'),('127.0.0.1',f'http://{TEST_TAILNET_IP}:8763')]:
+            path.write_text(json.dumps({'bind':bind,'origin':origin,'port':8763}))
             with self.assertRaises(ValueError):
                 read_config(path)
+        initial={'bind':TEST_TAILNET_IP,'origin':'https://old.example:8764','port':8764,'data_dir':str(self.root),
+                 'cert':'unused.crt','key':'unused.key','backup_dir':'retained','daily_keep':19}
+        path.write_text(json.dumps(initial))
+        before=(self.root/'password.json').read_bytes(),self.db.state()
+        self.assertEqual(configure_tailnet_http(path,TEST_TAILNET_IP),f'http://{TEST_TAILNET_IP}:8763')
+        updated=read_config(path)
+        self.assertEqual(updated['port'],8763)
+        self.assertEqual(updated['cert'],initial['cert'])
+        self.assertEqual(updated['key'],initial['key'])
+        self.assertEqual(updated['backup_dir'],initial['backup_dir'])
+        self.assertEqual(updated['daily_keep'],19)
+        self.assertEqual(before,((self.root/'password.json').read_bytes(),self.db.state()))
+        self.assertEqual(configure_tailnet_http(path,'fd7a:115c:a1e0::123'),'http://[fd7a:115c:a1e0::123]:8763')
+        self.assertEqual(read_config(path)['bind'],'fd7a:115c:a1e0::123')
+        self.assertEqual(configure_tailnet_http(path,TEST_TAILNET_IP,8765),f'http://{TEST_TAILNET_IP}:8765')
+        self.assertEqual(read_config(path)['port'],8765)
+        self.assertEqual(server_url(f'http://{TEST_TAILNET_IP}:8763/'),f'http://{TEST_TAILNET_IP}:8763')
+        with self.assertRaises(ValueError):
+            server_url('http://192.168.100.2:8763')
+        own=ipaddress.ip_address(TEST_TAILNET_IP)
+        self.assertTrue(source_allowed(own,'100.99.123.2',False))
+        for peer in ('127.0.0.1','192.168.1.50','8.8.8.8'):
+            self.assertFalse(source_allowed(own,peer,False))
+
+    def test_tailnet_http_login_migration_and_update_health(self):
+        fixture=CloudIntegration()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp(tailnet=True)
+        direct=socket.create_connection
+
+        def route(destination,*args,**kwargs):
+            if destination==(TEST_TAILNET_IP,8763):
+                destination=fixture.http.server_address
+            return direct(destination,*args,**kwargs)
+
+        with patch('socket.create_connection',route):
+            c=Client(fixture.url).login()
+            cookie=next(iter(c.jar))
+            self.assertEqual(cookie.name,'engineering_session_http')
+            self.assertFalse(cookie.secure)
+            self.assertTrue(cookie.has_nonstandard_attr('HttpOnly'))
+            self.assertEqual(cookie.get_nonstandard_attr('SameSite'),'Strict')
+            self.fails(403,lambda:c.json('/sync',{'client':'a','ops':[]},csrf=False))
+            self.fails(403,lambda:c.json('/sync',{'client':'a','ops':[]},origin='https://unrelated.invalid'))
+            self.fails(403,lambda:c.client.open(Request(fixture.url+'/login',headers={'Host':'unrelated.invalid'})))
+            check_health({**fixture.config,'tls_ca':'does-not-exist-and-is-not-needed.pem'})
+            root=Path(fixture.tmp.name)/'windows-data'
+            root.mkdir()
+            (root/'notes.json').write_text(json.dumps({'docs':[fixture.note('migrated','HTTP migration')]}),encoding='utf-8')
+            exported=root/'before.zip'
+            args=Namespace(server=fixture.url,data=root,backup=exported,ca='not-needed.pem')
+            with patch('migrate_local_data.getpass.getpass',return_value='integration-test-only'):
+                migrate(args)
+            self.assertTrue(exported.is_file())
+            self.assertIn('HTTP migration',[doc['html'] for doc in fixture.db.state()['docs']])
 
     def test_update_database_rollback(self):
         snap=Path(self.tmp.name)/'before-update.sqlite3'
@@ -194,7 +278,7 @@ class CloudIntegration(unittest.TestCase):
             for _ in range(50):
                 try:
                     with urlopen(url,timeout=2) as response:
-                        self.assertIn(b'v0.4.0',response.read())
+                        self.assertIn(('v'+server.VERSION).encode(),response.read())
                     break
                 except OSError:
                     time.sleep(.08)
