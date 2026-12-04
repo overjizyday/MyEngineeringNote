@@ -18,6 +18,8 @@ status.setAttribute('role','status');
 const cacheOwner=uuid();
 let db,client,cacheKey,work,shadow=new Map(),booting=true,timer=0,inflight=null,failure=0,conflict=false,authed=false;
 let saveChain=Promise.resolve();
+const SAVE_DELAY=750,MAX_SAVE_DELAY=4000;
+let lastEdit=0,firstEdit=0,draftTimer=0,titleComposing=false;
 const normalize=(kind,value)=>{
  if(value==null)return null;
  const out=clone(value);
@@ -73,6 +75,7 @@ async function claimCache(candidate){
  writeStorage('localStorage','enCloudLastClient',cacheKey);
 }
 function durable(){
+ work.saveNumber=(work.saveNumber||0)+1;
  if(!db)return Promise.resolve();
  const snapshot=clone(work);
  const task=saveChain.catch(()=>{}).then(async()=>{
@@ -123,9 +126,13 @@ async function pull(){
 }
 function visible(){
  const model=new Map(Object.entries(work.entities));
- for(const op of work.out)model.set(keyOf(op),{...op,revision:op.base});
+ for(const op of work.out){
+  const key=keyOf(op),confirmed=work.entities[key];
+  model.set(key,{kind:op.kind,id:op.id,value:op.value,revision:confirmed?.revision,updated:confirmed?.updated,draftBase:op.base});
+ }
  return model;
 }
+const viewRevision=item=>item?.draftBase??item?.revision??0;
 function modelState(model){
  const s={docs:[],folders:[],active:work.active,recent:[],aliases:[]};
  for(const item of model.values()){
@@ -166,18 +173,37 @@ function capture(){
  }
  shadow=new Map([...current].map(([key,item])=>[key,{...item,revision:shadow.get(key)?.revision??0}]));
  if(changed){
+  if(work.out.some(op=>!op.sealed)){
+   const now=Date.now();
+   firstEdit||=now;
+   lastEdit=Math.max(lastEdit,now);
+  }
   setStatus(navigator.onLine?'저장 대기 중':'오프라인 · 저장 대기 중');
-  durable();schedule(250);
+  durable();schedule(nextSaveDelay());
  }
 }
-function refreshView(){
- if(booting)return;
+function composingInput(){return composing||titleComposing}
+function collectDraft(){
+ clearTimeout(draftTimer);draftTimer=0;
+ if(booting||composingInput())return;
  snapshotActiveNote();capture();
+ if(!work.out.some(op=>!op.sealed)){firstEdit=0;lastEdit=0}
+}
+function queueDraft(){
+ if(booting||composingInput())return;
+ lastEdit=Date.now();firstEdit||=lastEdit;
+ if(!draftTimer)draftTimer=setTimeout(collectDraft,150);
+ schedule(nextSaveDelay());
+}
+function nextSaveDelay(){
+ return firstEdit?Math.max(0,Math.min(lastEdit+SAVE_DELAY,firstEdit+MAX_SAVE_DELAY)-Date.now()):0;
+}
+function refreshView(){
+ if(booting||composingInput())return;
  const model=visible(),next=modelState(model),prior=active;
  const focused=composing||editor.contains(document.activeElement)||document.activeElement===$('docTitle')||!!prior.runningLecture;
  const remote=next.docs.find(d=>d.id===prior.id);
  const priorState=shadow.get('note:'+prior.id);
- const selectedRevision=model.get('note:'+prior.id)?.revision;
  const remoteChanged=!same(normalize('note',remote),normalize('note',prior));
  if(focused&&remoteChanged){
   next.docs=next.docs.filter(d=>d.id!==prior.id);
@@ -205,9 +231,8 @@ function refreshView(){
   const scroll=$('enNotePane').scrollTop;
   loadDoc(selected);$('enNotePane').scrollTop=scroll;
  }else renderDocs();
- shadow=new Map([...readView()].map(([key,item])=>[key,{...item,revision:model.get(key)?.revision??0}]));
+ shadow=new Map([...readView()].map(([key,item])=>[key,{...item,revision:viewRevision(model.get(key))}]));
  if(focused&&remoteChanged&&priorState)shadow.get('note:'+prior.id).revision=priorState.revision;
- if(!remoteChanged&&selectedRevision!=null&&shadow.has('note:'+prior.id))shadow.get('note:'+prior.id).revision=selectedRevision;
 }
 function schedule(delay){
  clearTimeout(timer);timer=setTimeout(()=>run().catch(()=>{}),delay);
@@ -216,39 +241,68 @@ function accept(results){
  for(const result of results){
   const old=work.out.find(op=>op.op===result.op);
   if(!old)continue;
+  const key=keyOf(old),baseline=shadow.get(key);
   mergeEntity(result.entity);mergeEntity(result.copy);
+  if(result.status!=='conflict'&&baseline&&baseline.revision===old.base){
+   // Advance the editing baseline in the same turn as the acknowledgement, before any await.
+   baseline.revision=result.entity?.revision??old.base;
+  }
   if(result.status==='conflict'){
    conflict=true;
-   if(result.copy?.kind==='note'&&active.id===old.id){
+   if(result.copy?.kind==='note'){
     const id=result.copy.id;
-    const fresh={...active,id,title:result.copy.value.title};
-    data.docs.unshift(fresh);active=fresh;work.active=id;data.active=id;
-    $('docTitle').value=fresh.title;
+    const current=data.docs.find(d=>d.id===old.id);
     const original=result.entity?.value;
     data.docs=data.docs.filter(d=>d.id!==old.id);
     if(original){const value={...original,html:initialSafeHTML(original.html)};data.docs.push(value);shadow.set(keyOf(old),{...result.entity,value:normalize('note',value)})}
     else shadow.delete(keyOf(old));
-    shadow.set('note:'+id,{kind:'note',id,value:normalize('note',fresh),revision:result.copy.revision});
+    if(current){
+     const fresh=asConflictCopy(current,result.copy,old);
+     data.docs.unshift(fresh);
+     if(active.id===old.id){
+      active=fresh;work.active=id;data.active=id;
+      const title=$('docTitle'),start=title.selectionStart,end=title.selectionEnd,direction=title.selectionDirection;
+      title.value=fresh.title;
+      if(document.activeElement===title)title.setSelectionRange(start,end,direction);
+     }
+     shadow.set('note:'+id,{kind:'note',id,value:normalize('note',fresh),revision:result.copy.revision});
+    }
     renderDocs();
    }
   }
   for(const op of work.out.filter(x=>x.after===old.op)){
+   if(op.sealed)throw Error('전송된 요청의 의존 관계가 잘못되었습니다.');
    op.after=null;
-   if(result.copy){op.id=result.copy.id;op.value=op.value==null?null:{...op.value,id:op.id};op.base=result.copy.revision}
+   if(result.copy){
+    op.id=result.copy.id;
+    if(op.value!=null)op.value=op.kind==='note'?asConflictCopy(op.value,result.copy,old):{...op.value,id:op.id};
+    op.base=result.copy.revision;
+   }
    else op.base=result.status==='conflict'?old.base:(result.entity?.revision??old.base);
   }
   work.out=work.out.filter(x=>x.op!==old.op);
  }
 }
-async function exchange(){
+function asConflictCopy(value,copy,old){
+ const title=value.title===old.value?.title?copy.value.title:value.title+' (충돌 복사본)';
+ return {...value,id:copy.id,title};
+}
+async function exchange(force){
+ if(composingInput())return;
  if(!authed)await session();
+ collectDraft();
  setStatus('동기화 중');
- while(work.out.length){
-  const batch=work.out.filter(op=>!op.after).slice(0,8);
-  if(!batch.length)throw Error('동기화 대기열 순서 오류');
+ while(work.out.length&&!composingInput()){
+  const ready=work.out.filter(op=>!op.after);
+  if(!ready.length)throw Error('동기화 대기열 순서 오류');
+  const batch=ready.filter(op=>op.sealed||force||!nextSaveDelay()).slice(0,8);
+  if(!batch.length)break;
   for(const op of batch)op.sealed=true;
+  if(work.out.every(op=>op.sealed)){firstEdit=0;lastEdit=0}
   await durable();
   const {results}=await post('/sync',{client,ops:batch.map(({op,kind,id,base,value})=>({op,kind,id,base,value})),pending:true});
+  if(composingInput())return; // Retry the same sealed requests after composition, preserving their payloads.
+  collectDraft();
   accept(results);
   await durable();
  }
@@ -260,32 +314,37 @@ async function exchange(){
   await durable();
  }
  await pull();
- if(work.out.length)return;
+ collectDraft();
+ if(work.out.length||composingInput())return;
  const activeRemote=work.entities['note:'+active.id];
  work.lastSaved=activeRemote?.updated||work.lastSaved;
  await durable();
+ collectDraft();
+ if(work.out.length||composingInput())return;
  refreshView();
 }
-async function run(){
+async function run(force=false){
  if(inflight)return inflight;
  inflight=(async()=>{
   try{
-   await exchange();failure=0;
-   setStatus(conflict?'충돌 발생 · 복사본 또는 이력 확인':'서버 연결됨 · 동기화 완료');
+   await exchange(force);failure=0;
+   setStatus(conflict?'충돌 발생 · 복사본 또는 이력 확인':work.out.length?'저장 대기 중':'서버 연결됨 · 동기화 완료');
   }catch(err){
    failure++;
    setStatus(err.auth?'동기화 실패 · 다시 로그인':!navigator.onLine||err instanceof TypeError?'오프라인 · 이 기기에 저장':'동기화 실패 · 변경 보관 중');
    throw err;
   }finally{
    inflight=null;
-   schedule(failure?Math.min(60000,3000*2**Math.min(failure,5)):work.out.length?250:document.hidden?20000:3000);
+   schedule(failure?Math.min(60000,3000*2**Math.min(failure,5)):composingInput()?750:work.out.length?Math.max(50,nextSaveDelay()):document.hidden?20000:3000);
   }
  })();
  return inflight;
 }
 async function flush(){
- snapshotActiveNote();capture();
- do{await run()}while(work.out.length||work.logs.length);
+ do{
+  if(composingInput())throw Error('한글 조합을 마친 후 동기화하세요.');
+  collectDraft();await run(true);
+ }while(work.out.length||work.logs.length);
 }
 function logs(rows){
  if(!rows.length)return;
@@ -300,6 +359,47 @@ function addScript(src){
 function textButton(text,fn,parent){
  const b=document.createElement('button');b.textContent=text;b.onclick=fn;parent.append(b);return b;
 }
+async function conflictUI(root,action){
+ await flush();
+ root.replaceChildren();
+ const copies=data.docs.filter(d=>d.id.startsWith('conflict-'));
+ if(!copies.length){root.textContent='확인할 복사본이 없습니다.';return}
+ const select=el('select');select.setAttribute('aria-label','비교할 복사본');
+ for(const doc of copies)select.add(new Option(doc.title,doc.id));
+ const comparison=el('div');root.append(select,comparison);
+ const compare=action(async()=>{
+  const id=select.value;
+  const {original,copy,inferred,duplicate}=await request('/sync/conflict?id='+encodeURIComponent(id));
+  if(select.value!==id)return;
+  comparison.replaceChildren(el('p','',duplicate?'제목을 제외한 내용과 첨부가 같은 복사본입니다.':inferred?'같은 제목으로 찾은 원본 후보입니다.':'서버에서 확인한 두 버전입니다.'));
+  for(const [label,item] of [['원본',original],['복사본',copy]]){
+   comparison.append(el('h3','',label));
+   if(!item){comparison.append(el('p','','연결된 원본을 찾지 못했습니다.'));continue}
+   comparison.append(el('p','',(item.value?.title||'삭제된 노트')+' · '+new Date(item.updated).toLocaleString('ko-KR')));
+   const body=el('div');body.innerHTML=initialSafeHTML(item.value?.html);
+   const preview=el('pre','',body.textContent);preview.style.whiteSpace='pre-wrap';comparison.append(preview);
+   const raw=el('details');raw.append(el('summary','','서식과 첨부 정보'),el('pre','',JSON.stringify(item.value,null,2)));comparison.append(raw);
+   const history=await request('/sync/history?id='+encodeURIComponent(item.id));
+   const choice=el('select');choice.setAttribute('aria-label',label+'의 복구 버전');
+   for(const row of history)choice.add(new Option(new Date(row.updated).toLocaleString('ko-KR')+' · '+row.reason,row.seq));
+   if(history.length){
+    comparison.append(choice);
+    textButton('선택한 버전을 복구 복사본으로 저장',action(async()=>{
+     const recovered=await post('/sync/recover',{id:item.id,seq:Number(choice.value)});
+     await flush();toast('복구 완료 · '+recovered.value.title);
+    }),comparison);
+   }
+  }
+  textButton('이 복사본 삭제',action(async()=>{
+   if(!confirm('이 복사본만 삭제하시겠습니까? '+copy.value.title))return;
+   await flush();
+   const response=await post('/sync',{client,ops:[{op:uuid(),kind:'note',id:copy.id,base:copy.revision,value:null}]});
+   if(response.results[0].status==='conflict')throw Error('복사본이 변경됐습니다. 다시 비교한 뒤 선택하세요.');
+   await flush();return conflictUI(root,action);
+  }),comparison);
+ });
+ select.onchange=compare;await compare();
+}
 function adminUI(){
  const dlg=document.createElement('dialog'),title=document.createElement('h2'),detail=document.createElement('pre');
  title.textContent='개인 서버 관리';detail.style.whiteSpace='pre-wrap';
@@ -312,6 +412,7 @@ function adminUI(){
  textButton('백업 다운로드',show(async()=>{await flush();location.assign('/backup')}),tools);
  textButton('ZIP 이전·복원',()=>document.getElementById('enRestoreFile').click(),tools);
  textButton('업데이트 확인',show(()=>post('/sync/update-check',{})),tools);
+ textButton('충돌 복사본 비교·정리',show(()=>conflictUI(detail,show)),tools);
  textButton('현재 노트 이력',show(async()=>{
   const id=active.id,rows=await request('/sync/history?id='+encodeURIComponent(id));
   detail.textContent='';
@@ -345,6 +446,15 @@ function mobileUI(){
 }
 function readStorage(which,key){try{return window[which].getItem(key)}catch{return null}}
 function writeStorage(which,key,value){try{window[which].setItem(key,value)}catch{}}
+function exitDraft(key){
+ try{return JSON.parse(readStorage('localStorage','enCloudExit:'+key))}catch{return null}
+}
+function saveExitDraft(){
+ collectDraft();
+ const {saveNumber,active,out,logs,syncClient}=work;
+ if(out.length||logs.length)
+  writeStorage('localStorage','enCloudExit:'+cacheKey,JSON.stringify({saveNumber,active,out,logs,syncClient}));
+}
 async function start(){
  const candidate=readStorage('sessionStorage','enCloudClient')||readStorage('localStorage','enCloudLastClient')||uuid();
  let saved;
@@ -352,27 +462,35 @@ async function start(){
  catch{db=null;await claimCache(candidate)}
  window.addEventListener('pagehide',()=>writeStorage('localStorage','enCloudReleased:'+cacheKey,cacheOwner));
  work=saved||{active:null,cursor:null,entities:{},out:[],logs:[],lastSaved:null};
+ const initialKey=cacheKey,journal=exitDraft(initialKey);
+ const recover=journal?.saveNumber>(work.saveNumber||0)&&Array.isArray(journal.out)&&Array.isArray(journal.logs);
+ if(recover)Object.assign(work,journal);
  client=work.syncClient||cacheKey;work.syncClient=client;
  try{await session();await pull()}
  catch(err){
-  if(!saved){if(err.auth){location.replace('/login');return}throw err}
+  if(!saved&&!recover){if(err.auth){location.replace('/login');return}throw err}
   setStatus(err.auth?'다시 로그인 · 초안 보관 중':'오프라인 · 이 기기에 저장');
  }
  window.EN_INITIAL=modelState(visible());
  if(!window.EN_INITIAL.docs.length){const id=uuid();window.EN_INITIAL.docs.push({id,title:'새 노트',html:'',updated:Date.now()});window.EN_INITIAL.active=id}
  for(const d of window.EN_INITIAL.docs)d.html=initialSafeHTML(d.html);
- window.EN_SYNC={capture,flush,logs};
+ window.EN_SYNC={capture,flush,logs,queueDraft,composingInput};
  await addScript('/cloud-core.js');
  await addScript('/app-extra.js');
- shadow=new Map([...readView()].map(([key,item])=>[key,{...item,revision:visible().get(key)?.revision??0}]));
+ const model=visible();
+ shadow=new Map([...readView()].map(([key,item])=>[key,{...item,revision:viewRevision(model.get(key))}]));
  booting=false;
  await durable();
+ if(db&&journal)writeStorage('localStorage','enCloudExit:'+initialKey,'');
  adminUI();mobileUI();
  window.addEventListener('online',()=>schedule(0));
  window.addEventListener('offline',()=>setStatus('오프라인 · 이 기기에 저장'));
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(0)});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)collectDraft();else schedule(0)});
  editor.addEventListener('focusout',()=>schedule(0));
  $('docTitle').addEventListener('focusout',()=>schedule(0));
+ $('docTitle').addEventListener('compositionstart',()=>{titleComposing=true});
+ $('docTitle').addEventListener('compositionend',()=>{titleComposing=false;queueDraft()});
+ window.addEventListener('pagehide',saveExitDraft);
  if(window.isSecureContext&&navigator.serviceWorker)navigator.serviceWorker.register('/cloud-sw.js').catch(()=>setStatus('오프라인 앱 설치 실패'));
  schedule(0);
 }

@@ -323,6 +323,8 @@ class CloudHandler(legacy.Handler):
                 self.send({'state':store.state()})
             elif path=='/sync/history':
                 self.send(store.history(get('kind','note'),legacy.ident(get('id'))))
+            elif path=='/sync/conflict':
+                self.send(store.compare_conflict(legacy.ident(get('id'))))
             elif path=='/sync/admin':
                 self.admin()
             elif path=='/original':

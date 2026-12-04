@@ -1,4 +1,4 @@
-EngineeringNote v0.4.1 — 변경 사항은 MyEngineeringNote 업데이트 진행상황.txt 참고
+EngineeringNote v0.4.2 — 변경 사항은 MyEngineeringNote 업데이트 진행상황.txt 참고
 기존 Windows 로컬 모드는 Start_EngineeringNote.bat, 개인 서버 접속은 Start_EngineeringNote.bat cloud를 실행합니다.
 개인 서버 기본 주소는 Tailscale의 http://서버IP:8763 입니다. 설치, HTTPS 선택 설정, 데이터 이전은 README_SERVER_ko.md를 참고하세요.
 이전 버전의 변경 사항은 V0.3.1_업데이트.txt 참고

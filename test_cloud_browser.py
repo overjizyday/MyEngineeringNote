@@ -1,14 +1,19 @@
 """Optional browser smoke test. pip install websocket-client; set CHROME_PATH."""
+import base64
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from urllib.request import Request,urlopen
 
 from test_cloud import Client,CloudIntegration as Fixture
+from cloud_server import CloudHTTP
+from cloud_store import CloudStore
+import pymupdf
 
 
 def wait(fn,seconds=15):
@@ -84,6 +89,7 @@ class BrowserIntegration(unittest.TestCase):
             with urlopen(Request(address+path,method=method),timeout=4) as r:
                 return json.load(r)
         a=Tab(api('/json/list')[0]);b=Tab(api('/json/new?about:blank','PUT'))
+        self.addCleanup(a.ws.close);self.addCleanup(b.ws.close)
         if not tailnet:
             client=Client(fixture.url).login()
             cookie=next(iter(client.jar))
@@ -109,8 +115,8 @@ class BrowserIntegration(unittest.TestCase):
         self.assertTrue(fixture.db.state()['docs'][0]['html'])
         wait(lambda:b.js("data.docs.find(d=>d.id==='a')?.html.includes('from-A')"))
         wait(lambda:a.js('!!navigator.serviceWorker.controller'))
-        a.offline(True);a.text(' offline-draft');time.sleep(.55)
-        a.js('window.beforeReload=true;null');a.call('Page.reload')
+        a.offline(True)
+        a.js("window.beforeReload=true;editor.focus();getSelection().collapse(editor,editor.childNodes.length);document.execCommand('insertText',false,' offline-draft');location.reload();null")
         wait(lambda:a.js("!window.beforeReload && typeof editor!=='undefined' && editor.textContent.includes('offline-draft')"))
         b.js("switchDoc(data.docs.find(d=>d.id==='a'));null")
         b.text(' server-wins');b.js('window.EN_SYNC.flush()')
@@ -128,6 +134,101 @@ class BrowserIntegration(unittest.TestCase):
         self.assertIn('한글',a.js('editor.textContent'))
         a.call('Emulation.setDeviceMetricsOverride',width=390,height=844,mobile=True,deviceScaleFactor=2)
         self.assertEqual(a.js("getComputedStyle(document.querySelector('.en-mobile-tools')).display"),'flex')
+
+    def test_single_tab_ack_then_input_before_pull(self):
+        fixture,a,b=self.browser_tabs(tailnet=True)
+        b.call('Page.navigate',url='about:blank')
+        a.call('Page.bringToFront')
+        a.js("switchDoc(data.docs.find(d=>d.id==='a'));window.EN_SYNC.flush()")
+        a.js("""window.realFetch=window.fetch;window.race={};
+         window.fetch=async(path,options)=>{
+          if(path==='/sync'&&options?.method==='POST'&&race.armed){
+           race.posted=true;
+           const response=await realFetch(path,options);
+           await new Promise(done=>setTimeout(done,race.delay));
+           race.ack=true;
+           return response;
+          }
+          if(String(path).startsWith('/sync?')&&race.ack&&race.armed){
+           race.armed=false;
+           await new Promise(done=>race.release=done);
+          }
+          return realFetch(path,options);
+         };null""")
+        a.text(' ')
+        for char in 'abcdefghij'*10:
+            a.call('Input.insertText',text=char)
+        saved=a.js('editor.textContent')
+        a.js('window.EN_SYNC.flush()')
+        for delay in (50,300,1000,3000):
+            a.js(f'window.race={{armed:true,delay:{delay}}};null')
+            a.text(' start'+str(delay))
+            a.js('window.saving=window.EN_SYNC.flush();null')
+            wait(lambda:a.js('!!race.posted'))
+            a.text(' during'+str(delay))
+            # Leave the draft unsampled until after the acknowledgement when possible.
+            wait(lambda:a.js('!!race.release'))
+            a.text(' after'+str(delay))
+            selection=a.js("(()=>{const n=getSelection().focusNode;getSelection().setBaseAndExtent(n,1,n,3);return getSelection().toString()})()")
+            a.js('persist();race.release();null')
+            a.js('window.saving')
+            self.assertEqual(a.js('getSelection().toString()'),selection)
+            saved+=' start'+str(delay)+' during'+str(delay)+' after'+str(delay)
+            docs=fixture.db.state()['docs']
+            self.assertFalse([d['id'] for d in docs if d['id'].startswith('conflict-')],delay)
+            self.assertEqual(next(d['html'] for d in docs if d['id']=='a'),saved)
+
+    def test_pending_title_note_switch_ime_pdf_and_restart(self):
+        fixture,a,b=self.browser_tabs()
+        b.call('Page.navigate',url='about:blank')
+        a.call('Page.bringToFront')
+        a.js("switchDoc(data.docs.find(d=>d.id==='a'));window.EN_SYNC.flush()")
+        with pymupdf.open() as document:
+            document.new_page().insert_text((50,60),'Annotation test')
+            pdf=base64.b64encode(document.tobytes()).decode()
+        a.js(f"""(async()=>{{const input=$('enFile'),files=new DataTransfer();
+          files.items.add(new File([Uint8Array.from(atob('{pdf}'),c=>c.charCodeAt(0))],'test.pdf',{{type:'application/pdf'}}));
+          input.files=files.files;await input.onchange({{target:input}});await window.EN_SYNC.flush()}})()""")
+        wait(lambda:a.js("!!$('enText').firstChild"))
+        a.js("document.querySelector('[data-tool=rect]').click();null")
+        x,y=a.js("const r=$('enStage').getBoundingClientRect();[r.left+15,r.top+15]")
+        a.call('Input.dispatchMouseEvent',type='mousePressed',x=x,y=y,button='left',buttons=1,clickCount=1)
+        a.call('Input.dispatchMouseEvent',type='mouseReleased',x=x+50,y=y+40,button='left',buttons=0,clickCount=1)
+        wait(lambda:a.js('active.pdfs[0].marks.length===1'))
+        a.js("""window.realFetch=window.fetch;window.delayed=false;
+         window.fetch=async(path,options)=>{
+          const response=await realFetch(path,options);
+          if(path==='/sync'&&options?.method==='POST'&&!delayed){delayed=true;await new Promise(done=>window.releasePost=done)}
+          return response;
+         };window.saving=window.EN_SYNC.flush().catch(()=>{});null""")
+        wait(lambda:a.js('!!window.releasePost'))
+        a.js("$('docTitle').value='제목 변경';$('docTitle').dispatchEvent(new Event('input',{bubbles:true}));switchDoc(data.docs.find(d=>d.id==='b'));null")
+        a.text(' ')
+        for key in 'sqrt;;':
+            a.call('Input.dispatchKeyEvent',type='keyDown',key=key,text=key)
+            a.call('Input.dispatchKeyEvent',type='keyUp',key=key)
+        self.assertTrue(a.js("!!editor.querySelector('.math[data-kind=sqrt]')"))
+        a.call('Input.imeSetComposition',text='한',selectionStart=1,selectionEnd=1)
+        self.assertTrue(a.js('composing'))
+        a.js('releasePost();null')
+        time.sleep(.25)
+        self.assertTrue(a.js('composing'))
+        a.call('Input.insertText',text='한글')
+        a.call('Input.insertText',text='입력')
+        a.js('window.EN_SYNC.flush()')
+        self.assertIn('한글입력',a.js('cleanEditorHTML()'))
+        a.offline(True);a.text(' offline restart');time.sleep(.35)
+        fixture.close()
+        fixture.db=CloudStore(fixture.root/'cloud.sqlite3')
+        fixture.http=CloudHTTP(fixture.config,fixture.db)
+        fixture.thread=threading.Thread(target=fixture.http.serve_forever,daemon=True);fixture.thread.start()
+        a.offline(False);a.js('window.EN_SYNC.flush()')
+        docs={d['id']:d for d in fixture.db.state()['docs']}
+        self.assertEqual(set(docs),{'a','b'})
+        self.assertEqual(docs['a']['title'],'제목 변경')
+        self.assertEqual(len(docs['a']['pdfs'][0]['marks']),1)
+        self.assertEqual(docs['b']['html'],a.js('cleanEditorHTML()'))
+        self.assertIn('offline restart',docs['b']['html'])
 
     def test_tailnet_http_password_and_online_sync_without_secure_context(self):
         fixture,a,b=self.browser_tabs(tailnet=True)

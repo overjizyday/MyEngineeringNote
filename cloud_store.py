@@ -203,6 +203,24 @@ class CloudStore:
         with self.connection() as db:
             return [dict(r) for r in db.execute('SELECT seq,revision,updated,reason FROM changes WHERE kind=? AND id=? ORDER BY seq DESC LIMIT 100',(kind,key))]
 
+    def compare_conflict(self,key):
+        with self.connection() as db:
+            copy=self.get(db,'note',key)
+            if not key.startswith('conflict-') or not copy or copy['value'] is None:
+                raise ValueError('비교할 수 있는 복사본이 없습니다.')
+            row=db.execute("SELECT json_extract(result,'$.entity.id') FROM requests WHERE json_extract(result,'$.copy.id')=? LIMIT 1",(key,)).fetchone()
+            original=self.get(db,'note',row[0]) if row and row[0] else None
+            inferred=False
+            if not row:
+                title=copy['value'].get('title','').removesuffix(' (충돌 복사본)')
+                matches=db.execute("SELECT * FROM entities WHERE kind='note' AND id NOT LIKE 'conflict-%' AND json_extract(value,'$.title')=? LIMIT 2",(title,)).fetchall()
+                if len(matches)==1:
+                    original=self.unpack(matches[0]);inferred=True
+            def contents(item):
+                value=item['value'] if item else None
+                return {k:v for k,v in value.items() if k not in ('id','updated','title')} if value is not None else None
+            return {'copy':copy,'original':original,'inferred':inferred,'duplicate':contents(original)==contents(copy)}
+
     def recover(self,kind,key,seq):
         with self.connection(True) as db:
             row=db.execute('SELECT * FROM changes WHERE seq=? AND kind=? AND id=?',(seq,kind,key)).fetchone()
