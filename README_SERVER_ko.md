@@ -25,6 +25,32 @@ openssl x509 -req -in server.csr -CA local-ca.crt -CAkey local-ca.key -CAcreates
 
 서버에는 서버 인증서·키를 설치하고 각 접속 기기에는 `local-ca.crt`만 신뢰 등록합니다. Windows는 신뢰할 수 있는 루트 인증 기관, Android는 보안 설정의 CA 인증서 설치 항목을 사용합니다. 브라우저에 인증서 오류가 표시되는 동안에는 오프라인 기능을 사용할 수 없습니다. 갱신할 때는 같은 CA로 `server.crt`를 다시 발급하고 파일 교체 후 재시작합니다.
 
+## 크롬북 Linux 개발 환경 (penguin / Crostini)
+
+Tailscale이 userspace-networking 모드라면 Tailscale IP에 직접 바인딩할 수 없습니다.
+이 경우 Tailscale Serve의 전용 TCP 전달을 사용합니다. 기존 데이터 폴더와 비밀번호는 유지합니다.
+Linux 환경의 Tailscale에 로그인하고, 기존 체크아웃에서 다음을 실행합니다.
+
+```sh
+cd ~/MyEngineeringNote-v040
+git pull --ff-only
+bash chromebook_server.sh
+```
+
+처음 설치하는 경우 기존 Debian 설치 단계의 `install_phone.sh` 및 비밀번호 설정을 먼저 실행합니다
+(Termux/proot-distro 단계는 크롬북에서 생략). 위 스크립트는 현재 Tailscale IPv4를 자동으로 읽고,
+서버를 127.0.0.1에만 바인딩하며, 기존 포트를 Tailscale Serve로 전달합니다.
+별도 포트는 `bash chromebook_server.sh 8765`처럼 지정할 수 있습니다.
+기존 설정의 데이터/백업 경로와 비밀번호 파일은 변경하지 않으며 업데이트 대상은 현재 서버 개발 브랜치로 설정합니다.
+스크립트에 표시된 HTTP 주소를 **다른 Tailscale 연결 기기**에서 열어 확인하세요.
+
+Host·Origin·CSRF·비밀번호 검사는 유지됩니다. TCP 프록시의 소켓 출발지는 루프백이므로
+서버는 접속자별 Tailscale IP를 직접 구분하지 못합니다(로그인 제한도 공유됩니다).
+Tailnet 접근 정책으로 승인한 기기에만 해당 포트를 허용하고 Funnel이나 외부 포트 개방은 사용하지 마세요.
+스크립트는 로컬 백엔드 응답을 점검하지만 다른 기기의 실제 접속과 ChromeOS 절전/종료 이후 동작은 별도 확인이 필요합니다.
+`bash phone_server.sh stop`으로 앱을 중지할 수 있고, TCP 전달 자체를 해제하려면
+`sudo tailscale serve --tcp=8763 off`를 실행하세요(다른 포트를 사용했다면 해당 포트 지정).
+
 ## 갤럭시 설치
 
 Termux에서 Debian을 엽니다. 기존 갤럭시 서버가 있다면 먼저 별도의 백업을 복사해 보관하고, 개발 브랜치를 현재 운영 폴더와 다른 곳에 받습니다. 새 클라우드 서버의 설정과 파일 검증이 완료될 때까지 기존 프로세스는 그대로 유지합니다.

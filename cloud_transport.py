@@ -75,16 +75,23 @@ def direct_opener(origin, *handlers, ca=None):
     return build_opener(*options)
 
 
-def configure_tailnet_http(path, host, port=DEFAULT_PORT, *, template=None):
+def configure_tailnet_http(path, host, port=DEFAULT_PORT, *, template=None, serve_proxy=False, update_ref=None):
     address = ip_literal(host.strip())
     if address is None or not tailnet_address(address):
-        raise ValueError('갤럭시의 Tailscale IP를 입력하세요.')
+        raise ValueError('서버의 Tailscale IP를 입력하세요.')
     if not 1 <= port <= 65535:
         raise ValueError('서버 포트는 1~65535 사이여야 합니다.')
     path = Path(path).expanduser()
     source = path if path.exists() or template is None else Path(template)
     config = json.loads(source.read_text(encoding='utf-8'))
-    config.update(bind=str(address), origin=http_origin(address, port), port=port)
+    config.update(bind='127.0.0.1' if serve_proxy else str(address),
+                  origin=http_origin(address, port), port=port)
+    if serve_proxy:
+        config['tailscale_proxy']=True
+    else:
+        config.pop('tailscale_proxy',None)
+    if update_ref is not None:
+        config['update_ref']=update_ref
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
         pending = Path(stream.name)
@@ -105,8 +112,11 @@ if __name__ == '__main__':
     parser.add_argument('ip')
     parser.add_argument('port', type=int, nargs='?', default=DEFAULT_PORT)
     parser.add_argument('--template')
+    parser.add_argument('--serve-proxy',action='store_true')
+    parser.add_argument('--update-ref')
     args = parser.parse_args()
     try:
-        print(configure_tailnet_http(args.config, args.ip, args.port, template=args.template))
+        print(configure_tailnet_http(args.config, args.ip, args.port, template=args.template,
+                                     serve_proxy=args.serve_proxy, update_ref=args.update_ref))
     except (ValueError, OSError) as error:
         parser.exit(1, f'{error}\n')

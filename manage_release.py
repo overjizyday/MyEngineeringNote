@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sqlite3
 import time
+from urllib.parse import urlsplit
+from urllib.request import Request
 
 import server
 from cloud_server import read_config
@@ -28,9 +30,16 @@ def restore_database(root,snapshot):
 def check_health(config):
     origin=config['origin']
     opener=direct_opener(origin,ca=config.get('tls_ca'))
+    if config.get('tailscale_proxy') is True:
+        # Userspace Tailscale need not route the container's own tailnet IP.
+        # Check the local backend with the original Host, without relaxing its guards.
+        request=Request(f"http://127.0.0.1:{config['port']}/login",
+                        headers={'Host':urlsplit(origin).netloc})
+    else:
+        request=origin+'/login'
     for _ in range(24):
         try:
-            with opener.open(origin+'/login',timeout=2) as response:
+            with opener.open(request,timeout=2) as response:
                 if response.status==200 and b'EngineeringNote' in response.read(8192):
                     return
         except OSError:

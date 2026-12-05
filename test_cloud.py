@@ -227,6 +227,48 @@ class CloudIntegration(unittest.TestCase):
         for peer in ('127.0.0.1','192.168.1.50','8.8.8.8'):
             self.assertFalse(source_allowed(own,peer,False))
 
+    def test_serve_proxy_configuration_and_login(self):
+        path=Path(self.tmp.name)/'proxy-config.json'
+        path.write_text(json.dumps(self.config),encoding='utf-8')
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        origin=configure_tailnet_http(path,TEST_TAILNET_IP,port,serve_proxy=True,
+                                     update_ref='dev/v0.4.0')
+        cfg=read_config(path)
+        self.assertEqual(cfg['bind'],'127.0.0.1')
+        self.assertEqual(cfg['origin'],origin)
+        self.assertEqual(cfg['data_dir'],str(self.root))
+        self.assertEqual(cfg['update_ref'],'dev/v0.4.0')
+        for invalid in ({'tailscale_proxy':False},{'bind':TEST_TAILNET_IP},
+                        {'origin':f'http://127.0.0.1:{port}'},
+                        {'origin':f'http://{TEST_TAILNET_IP}:{port+1}'}):
+            path.write_text(json.dumps({**cfg,**invalid}),encoding='utf-8')
+            with self.assertRaises(ValueError):
+                read_config(path)
+        path.write_text(json.dumps(cfg),encoding='utf-8')
+        http=CloudHTTP(cfg,self.db)
+        thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
+        direct=socket.create_connection
+        def route(destination,*args,**kwargs):
+            if destination==(TEST_TAILNET_IP,port):
+                destination=http.server_address
+            return direct(destination,*args,**kwargs)
+        try:
+            check_health(cfg)
+            with patch('socket.create_connection',route):
+                client=Client(origin)
+                self.fails(401,lambda:client.raw('/state'))
+                client.login()
+                self.fails(403,lambda:client.json('/sync',{'client':'a','ops':[]},
+                                                 origin='https://unrelated.invalid'))
+                self.fails(403,lambda:client.client.open(
+                    Request(origin+'/login',headers={'Host':'unrelated.invalid'})))
+            self.assertFalse(source_allowed(ipaddress.ip_address('127.0.0.1'),'100.99.123.2',False))
+        finally:
+            http.shutdown();http.server_close();thread.join()
+        configure_tailnet_http(path,TEST_TAILNET_IP,port)
+        self.assertNotIn('tailscale_proxy',read_config(path))
+
     def test_tailnet_http_login_migration_and_update_health(self):
         fixture=CloudIntegration()
         self.addCleanup(fixture.doCleanups)

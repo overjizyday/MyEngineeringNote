@@ -46,7 +46,15 @@ def read_config(path):
     config['port']=int(config.get('port',origin_port))
     if not 1<=config['port']<=65535:
         raise ValueError('서버 포트는 1~65535 사이여야 합니다.')
-    if origin.scheme=='http' and (config['port']!=origin_port or (
+    if config.get('tailscale_proxy') is True:
+        # Serve forwards raw TCP from the tailnet to IPv4 loopback.
+        # Only explicit proxy mode permits different bind and public origins.
+        proxy_host=ip_literal(origin.hostname)
+        if (address!=ipaddress.ip_address('127.0.0.1') or origin.scheme!='http'
+                or proxy_host is None or not tailnet_address(proxy_host)
+                or config['port']!=origin_port):
+            raise ValueError('Tailscale Serve는 127.0.0.1과 Tailscale HTTP 주소 및 동일 포트가 필요합니다.')
+    elif origin.scheme=='http' and (config['port']!=origin_port or (
             not(address.is_loopback and origin.hostname=='localhost') and ip_literal(origin.hostname)!=address)):
         raise ValueError('HTTP 접속 주소의 IP와 포트가 바인드 설정과 일치해야 합니다.')
     if origin.scheme=='https' and not(config.get('cert') and config.get('key')):
