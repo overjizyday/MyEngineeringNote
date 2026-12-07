@@ -1,6 +1,8 @@
 EngineeringNote v0.3.6 — 변경 사항은 업데이트 진행상황.txt 참고
 이전 버전의 변경 사항은 V0.3.1_업데이트.txt 참고
 
+강의자료 ZIP 내보내기: Ctrl+Shift+S에서 '강의자료 통합 ZIP (현재 노트)'를 선택하면 현재 노트의 HTML, LaTeX, 텍스트, 등록된 모든 원본/주석 PDF, 관련 캡처 및 강의 기록(JSONL/텍스트)을 하나의 ZIP으로 저장합니다. HTML의 이미지는 ZIP의 captures 폴더를 사용하므로 압축을 모두 풀고 note.html을 여세요. 다른 노트와 전체 notes.json은 포함하지 않습니다. 전체 백업 및 복원은 사이드바의 전체 ZIP 백업/복원 메뉴로만 이용하세요. 강의자료 ZIP은 복원용 백업이 아닙니다. 필기 자체의 PDF 인쇄는 기존 PDF / 인쇄 메뉴를 이용하세요.
+
 EngineeringNote v0.2.3 — 첨자 입력 추가 수정본
 
 실행: 기존 버전을 종료한 후 Start_EngineeringNote.bat. 포트 8764, 저장 경로 %LOCALAPPDATA%\EngineeringNote-v0.1 유지. 업데이트 전 통합 ZIP 백업을 권장합니다.
