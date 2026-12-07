@@ -133,6 +133,27 @@ class CloudIntegration(unittest.TestCase):
         c.json('/auth/logout',{})
         self.fails(401,lambda:c.raw('/sync/admin'))
 
+    def test_bearer_login_without_origin_registration_and_lecture_zip(self):
+        token=(self.root/'token.txt').read_text().strip()
+        c=Client(self.url)
+        auth={'Authorization':'Bearer '+token}
+        with c.client.open(Request(self.url+'/auth/login',b'',{**auth,'Origin':'http://alternate.invalid'})) as response:
+            self.assertEqual(response.status,200)
+        self.fails(401,lambda:c.raw('/state'))
+        self.fails(401,lambda:c.raw('/sync',{'client':'a','ops':[]}))
+        with c.client.open(Request(self.url+'/state',headers={**auth,'Host':'alternate.invalid'})) as response:
+            self.assertEqual(len(json.load(response)['state']['docs']),2)
+        payload={'note_id':'a','note_html':'old','exports':{'html':'<p>old</p>','tex':'old','text':'old'}}
+        headers={**auth,'Content-Type':'application/json','Origin':'http://alternate.invalid'}
+        with c.client.open(Request(self.url+'/export-lecture',json.dumps(payload).encode(),headers)) as response:
+            with ZipFile(io.BytesIO(response.read())) as z:
+                self.assertEqual(set(z.namelist()),{'note.html','note.tex','note.txt'})
+                self.assertEqual(z.read('note.txt'),b'old')
+        payload['note_html']='stale'
+        self.fails(409,lambda:c.client.open(Request(self.url+'/export-lecture',json.dumps(payload).encode(),headers)))
+        self.fails(401,lambda:c.client.open(Request(self.url+'/state',headers={'Authorization':'Bearer wrong'})))
+        self.fails(401,lambda:c.client.open(Request(self.url+'/auth/login',b'',{'Authorization':'Bearer wrong','Origin':'http://alternate.invalid'})))
+
     def test_incremental_concurrency_replay_and_recovery(self):
         a,b=Client(self.url).login(),Client(self.url).login()
         head=a.json('/sync?client=a')
@@ -262,7 +283,7 @@ class CloudIntegration(unittest.TestCase):
                 self.fails(403,lambda:client.json('/sync',{'client':'a','ops':[]},
                                                  origin='https://unrelated.invalid'))
                 self.fails(403,lambda:client.client.open(
-                    Request(origin+'/login',headers={'Host':'unrelated.invalid'})))
+                    Request(origin+'/state',headers={'Host':'unrelated.invalid'})))
             self.assertFalse(source_allowed(ipaddress.ip_address('127.0.0.1'),'100.99.123.2',False))
         finally:
             http.shutdown();http.server_close();thread.join()
@@ -289,7 +310,7 @@ class CloudIntegration(unittest.TestCase):
             self.assertEqual(cookie.get_nonstandard_attr('SameSite'),'Strict')
             self.fails(403,lambda:c.json('/sync',{'client':'a','ops':[]},csrf=False))
             self.fails(403,lambda:c.json('/sync',{'client':'a','ops':[]},origin='https://unrelated.invalid'))
-            self.fails(403,lambda:c.client.open(Request(fixture.url+'/login',headers={'Host':'unrelated.invalid'})))
+            self.fails(403,lambda:c.client.open(Request(fixture.url+'/state',headers={'Host':'unrelated.invalid'})))
             check_health({**fixture.config,'tls_ca':'does-not-exist-and-is-not-needed.pem'})
             root=Path(fixture.tmp.name)/'windows-data'
             root.mkdir()

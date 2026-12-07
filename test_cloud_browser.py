@@ -78,7 +78,7 @@ class BrowserIntegration(unittest.TestCase):
             options=['--proxy-server=http://127.0.0.1:'+str(fixture.http.server_port)]
         directory=tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(directory.cleanup)
-        chrome=subprocess.Popen([chrome,'--headless=new','--remote-debugging-port=0','--disable-gpu',
+        chrome=subprocess.Popen([chrome,'--headless=new','--remote-debugging-port=0','--disable-gpu','--no-sandbox',
                                  '--user-data-dir='+directory.name,'--no-first-run','--disable-background-networking',
                                  *options,'about:blank'],
                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -105,6 +105,16 @@ class BrowserIntegration(unittest.TestCase):
                 raise AssertionError(tab.js("[location.href,document.getElementById('saveStatus')?.textContent,document.body.innerText.slice(0,180)]")) from error
         self.assertNotEqual(a.js("sessionStorage.getItem('enCloudClient')"),b.js("sessionStorage.getItem('enCloudClient')"))
         return fixture,a,b
+
+    def test_bearer_browser_login(self):
+        fixture,a,b=self.browser_tabs()
+        token=(fixture.root/'token.txt').read_text().strip()
+        a.call('Page.navigate',url=fixture.url+'/login')
+        wait(lambda:a.js("!!document.querySelector('form')"))
+        a.js("document.querySelector('input[name=password]').value="+json.dumps(token)+";document.querySelector('form').requestSubmit();null")
+        wait(lambda:a.js("!!window.EN_SYNC && !![...document.querySelectorAll('button')].find(b=>b.textContent==='서버 관리')"))
+        self.assertTrue(a.js("localStorage.getItem('EngineeringNote-cloud-bearer-v1')!==null"))
+        self.assertEqual(a.js("window.EN_AUTH_HEADERS().Authorization"),'Bearer '+token)
 
     def test_two_tabs_offline_and_conflict(self):
         fixture,a,b=self.browser_tabs()

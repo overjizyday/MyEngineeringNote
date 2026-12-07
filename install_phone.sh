@@ -28,4 +28,4 @@ if [[ ! -e "$config" ]]; then
     "$root/.venv/bin/python" "$root/cloud_transport.py" "$config" "$ip" --template "$root/config.example.json"
 fi
 echo "설정 파일: $config"
-echo '최초 설치라면 bash phone_server.sh password로 비밀번호를 설정하세요.'
+echo '서버 시작 후 데이터 폴더의 token.txt를 확인하세요. 기존 비밀번호 설정은 선택 사항입니다.'

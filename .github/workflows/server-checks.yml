@@ -27,3 +27,6 @@ jobs:
       - run: python -m unittest -v test_cloud
       - run: node --check cloud.js && node --check cloud-app-extra.js && node --check cloud-login.js && node --check cloud-sw.js
       - run: bash -n chromebook_server.sh phone_server.sh install_phone.sh update_server.sh
+
+      - run: python -m pip install websocket-client
+      - run: CHROME_PATH=$(command -v google-chrome) python -m unittest -v test_cloud_browser.BrowserIntegration

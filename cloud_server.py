@@ -230,6 +230,7 @@ class CloudHandler(legacy.Handler):
             if write and (legacy.DATA/'update-maintenance').exists():
                 raise HTTPError(503,'서버 업데이트 중입니다.')
             return
+        if self.headers.get('Authorization'): raise HTTPError(401,'인증 키가 올바르지 않습니다.')
         if not hasattr(self,'session'):
             cookies=SimpleCookie(self.headers.get('Cookie',''))
             cookie=cookies.get(self.server.cookie_name)
@@ -238,8 +239,11 @@ class CloudHandler(legacy.Handler):
                     self.server.session_id(cookie.value) if cookie else '',int(time.time()))).fetchone()
         if not self.session:
             raise HTTPError(401,'로그인이 필요합니다.')
-        if self.session['csrf']=='bearer-media' and (write or urlsplit(self.path).path not in ('/','/original','/capture','/render','/logs','/backup')):
-            raise HTTPError(401,'Bearer 인증이 필요합니다.')
+        if self.session['csrf']=='bearer-media':
+            if write or urlsplit(self.path).path not in ('/','/original','/capture','/render','/logs','/backup') or self.headers.get('Sec-Fetch-Site')=='cross-site':
+                raise HTTPError(401,'Bearer 인증이 필요합니다.')
+        elif self.headers.get_all('Host')!=[self.server.host]:
+            raise HTTPError(403,'기존 비밀번호 세션의 접속 주소를 확인하세요.')
         if write:
             self.origin_guard()
             if not hmac.compare_digest(self.headers.get('X-Local-Token',''),self.session['csrf']):
@@ -258,7 +262,9 @@ class CloudHandler(legacy.Handler):
 
     def login(self):
         bearer=self.bearer()
-        if not bearer: self.origin_guard()
+        if not self.headers.get('Authorization'):
+            self.origin_guard()
+            if self.headers.get_all('Host')!=[self.server.host]: raise HTTPError(403,'기존 비밀번호 로그인 주소를 확인하세요.')
         now=time.monotonic()
         with self.server.auth_lock:
             self.server.attempts={k:v for k,v in self.server.attempts.items() if now-v[0]<300}

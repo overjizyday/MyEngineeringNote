@@ -41,7 +41,7 @@ git pull --ff-only
 bash chromebook_server.sh
 ```
 
-처음 설치하는 경우 기존 Debian 설치 단계의 `install_phone.sh` 및 비밀번호 설정을 먼저 실행합니다
+처음 설치하는 경우 기존 Debian 설치 단계의 `install_phone.sh`를 먼저 실행합니다(비밀번호 설정은 선택 사항)
 (Termux/proot-distro 단계는 크롬북에서 생략). 위 스크립트는 현재 Tailscale IPv4를 자동으로 읽고,
 서버를 127.0.0.1에만 바인딩하며, 기존 포트를 Tailscale Serve로 전달합니다.
 별도 포트는 `bash chromebook_server.sh 8765`처럼 지정할 수 있습니다.
@@ -81,7 +81,7 @@ Debian에 `python3`, `python3-venv`, `git`, `util-linux`, `ca-certificates`가 �
 `data_dir`에 기존 `notes.json`이 있으면 클라우드가 최초에만 읽어 SQLite로 이전합니다. 기존 `notes.json`과 자산은 계속 보관됩니다. 이전 서버와 새 서버가 같은 실제 데이터 폴더에 동시에 쓰지 않게 하세요. 실제 전환 시에는 기존 갤럭시 프로세스를 종료하고, 새 버전의 `data_dir`을 실제 폴더로 맞춰 시작합니다.
 
 ```sh
-bash phone_server.sh password
+# 기존 비밀번호 호환이 필요할 때만: bash phone_server.sh password
 bash phone_server.sh start
 bash phone_server.sh status
 ```
@@ -137,7 +137,7 @@ bash phone_server.sh restart
 .\.venv\Scripts\python.exe .\migrate_local_data.py
 ```
 
-주소와 비밀번호를 묻습니다. Tailscale을 연결하고 `http://서버IP:8763`을 입력하면 인증서 없이 이전합니다. HTTPS에 개인 CA를 사용하는 경우 `--ca`를 지정할 수 있습니다. 다른 노트 폴더는 `--data`로 지정합니다. 이전 직전 Windows ZIP과 서버 ZIP을 각각 생성하며, 서버는 수신 자산을 검증하고 CLI는 노트·PDF 개수와 각 파일의 SHA-256을 확인합니다. 브라우저의 **서버 관리 → ZIP 이전·복원**에서도 기존 ZIP을 병합할 수 있습니다.
+주소와 인증 키 또는 기존 비밀번호를 묻습니다. Tailscale을 연결하고 `http://서버IP:8763`을 입력하면 인증서 없이 이전합니다. HTTPS에 개인 CA를 사용하는 경우 `--ca`를 지정할 수 있습니다. 다른 노트 폴더는 `--data`로 지정합니다. 이전 직전 Windows ZIP과 서버 ZIP을 각각 생성하며, 서버는 수신 자산을 검증하고 CLI는 노트·PDF 개수와 각 파일의 SHA-256을 확인합니다. 브라우저의 **서버 관리 → ZIP 이전·복원**에서도 기존 ZIP을 병합할 수 있습니다.
 
 ## 자동 실행 및 운영
 
@@ -160,7 +160,7 @@ bash phone_server.sh start
 
 ## 백업과 업데이트
 
-갤럭시를 v0.4.2로 올리려면 현재 서버 설정 JSON의 `update_ref`를 `"dev/v0.4.0"`으로 설정하고 아래 명령을 실행하세요. 편집기에서 대기 중인 변경이 동기화된 것을 확인한 후 탭을 닫습니다. 기존 데이터 경로와 비밀번호, Tailscale HTTP 주소와 포트는 그대로 사용합니다.
+갤럭시를 v0.4.2로 올리려면 현재 서버 설정 JSON의 `update_ref`를 `"main"`으로 설정하고 아래 명령을 실행하세요. 편집기에서 대기 중인 변경이 동기화된 것을 확인한 후 탭을 닫습니다. 기존 데이터 경로와 비밀번호, Tailscale HTTP 주소와 포트는 그대로 사용합니다.
 
 자동 백업은 하루 한 번 ZIP과 같은 시점의 SQLite 이력 스냅샷을 검사하고 기본값으로 일간 7일, 주간 4주, 월간 6개월을 유지합니다. 별도의 PC 마운트나 외장 저장장치를 `external_backup_dir`로 지정하면 두 파일을 검증해 복사합니다. 마운트를 사용할 수 없는 경우 서버 관리 화면의 백업 결과를 확인하세요. `backup_interval_hours`와 `backup_check_seconds`로 생성 주기와 정기 검사 간격을, `*_keep`으로 보존 범위를 조정할 수 있습니다. 운영 서버에서의 수동 백업은 관리자 화면을 사용합니다. `bash phone_server.sh backup 경로.zip`은 서버를 중지한 상태의 점검·이전에 사용합니다. 기존 ZIP 형식은 브라우저에서 병합 복원합니다. 이력 스냅샷으로 기기 전체를 복구할 때는 새 데이터 폴더로 ZIP을 풀고, 같은 명칭의 SQLite 파일을 그 폴더의 `cloud.sqlite3`로 복사한 뒤 비밀번호를 새로 설정합니다. 현재 운영 데이터에 이력 스냅샷을 덮어쓰면 복사 시점 뒤의 변경이 사라질 수 있으므로 복제 폴더에서 확인하세요.
 

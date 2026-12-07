@@ -6,7 +6,7 @@ cd -- "$(dirname -- "$0")"
 export EN_CLOUD_CONFIG=${EN_CLOUD_CONFIG:-$HOME/.config/engineeringnote/config.json}
 unset EN_CLOUD_BIND EN_CLOUD_ORIGIN
 if [[ ! -f "$EN_CLOUD_CONFIG" || ! -x .venv/bin/python ]]; then
-    echo '먼저 bash install_phone.sh "$(tailscale ip -4)" 및 bash phone_server.sh password를 실행하세요.' >&2
+    echo '먼저 bash install_phone.sh "$(tailscale ip -4)"를 실행하세요.' >&2
     exit 1
 fi
 runtime=${EN_CLOUD_RUNTIME:-$HOME/.local/state/engineeringnote}

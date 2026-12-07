@@ -5,6 +5,7 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -36,11 +37,14 @@ def migrate(args):
                     digest.update(block)
             hashes[entry.filename]=digest.hexdigest()
     opener=direct_opener(url,HTTPCookieProcessor(http.cookiejar.CookieJar()),ca=args.ca)
-    password=getpass.getpass('서버 비밀번호: ')
+    password=getpass.getpass('서버 인증 키 또는 기존 비밀번호: ').strip()
     origin={'Origin':url}
-    with opener.open(Request(url+'/auth/login',urlencode({'password':password}).encode(),origin),timeout=15):
-        pass
-    with opener.open(url+'/sync/session',timeout=15) as response:
+    if re.fullmatch(r'[a-f0-9]{64}',password):
+        origin['Authorization']='Bearer '+password
+        with opener.open(Request(url+'/auth/login',b'',origin),timeout=15): pass
+    else:
+        with opener.open(Request(url+'/auth/login',urlencode({'password':password}).encode(),origin),timeout=15): pass
+    with opener.open(Request(url+'/sync/session',headers=origin),timeout=15) as response:
         csrf=json.load(response)['csrf']
     with destination.open('rb') as stream:
         headers={**origin,'X-Local-Token':csrf,'Content-Length':str(destination.stat().st_size),'Content-Type':'application/zip'}
