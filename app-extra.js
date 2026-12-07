@@ -8,8 +8,7 @@ let session=null, baseline='', baselinePlain='', baselineHTML='', editTimer=0, e
 const now=()=>Date.now(), stamp=t=>new Date(t).toISOString(), safeName=s=>(s||'lecture').replace(/[\\/:*?"<>|]/g,'_');
 function fmt(ms){const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':')}
 function url(path,params){return path+'?'+new URLSearchParams(params)}
-async function api(path,body,raw=false){const options=body===undefined?{}:{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'Content-Type':body instanceof Blob?'application/octet-stream':'application/json'},body:body instanceof Blob?body:JSON.stringify(body)};const r=await fetch(path,options);if(!r.ok){let e;try{e=(await r.json()).error}catch{}throw Error(e||'요청 실패 '+r.status)}return raw?r.blob():r.json()}
-function syncPost(path,obj){const x=new XMLHttpRequest();x.open('POST',path,false);x.setRequestHeader('X-Local-Token',window.EN_TOKEN);x.setRequestHeader('Content-Type','application/json');x.send(JSON.stringify(obj));if(x.status!==200)throw Error('저장 오류')}
+async function api(path,body,raw=false){if(window.EN_LOAD_FAILED)throw Error('서버 초기 연결 실패');const options=body===undefined?{}:{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':body instanceof Blob?'application/octet-stream':'application/json'},body:body instanceof Blob?body:JSON.stringify(body)};const r=await fetch(path,options);if(!r.ok){let e;try{e=(await r.json()).error}catch{}throw Error(e||'요청 실패 '+r.status)}if(raw)return r.blob();const result=await r.json();return result}
 function dlBlob(name,blob){const a=el('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
 function gotoDownload(path,name){const a=el('a');a.href=path;a.download=name;a.click()}
 function say(t){E('enPdfStatus').textContent=t}
@@ -20,14 +19,29 @@ function plainNote(){return clean(editor.innerText)}
 function delta(a,b){let i=0,j=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;while(j<a.length-i&&j<b.length-i&&a[a.length-1-j]===b[b.length-1-j])j++;return {offset:i,removed:a.slice(i,a.length-j),inserted:b.slice(i,b.length-j)}}
 function cursorInfo(){const r=liveRange()||savedRange;if(!validRange(r))return null;const n=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;return {path:pathFor(r.startContainer),offset:r.startOffset,slot:n?.closest('.slot')?.dataset.slot||null}}
 function event(type,details={},t=now(),deferLog=false){
- if(!session)return;sessionRows.push({id:uid(),session:session.id,at:stamp(t),elapsed_ms:Math.max(0,t-session.start),type,note_id:active.id,note_title:E('docTitle').value,pdf_id:pdf?.id||null,pdf_name:pdf?.name||null,page:pdf?.page||null,...details});if(!deferLog)flushRows();
+ if(!session)return;sessionRows.push({id:uid(),session:session.id,at:stamp(t),elapsed_ms:Math.max(0,t-session.start),type,note_id:active.id,note_title:E('docTitle').value,pdf_id:pdf?.id||null,pdf_name:pdf?.name||null,page:pdf?.page||null,...details});window.EN_SAVE?.logsChanged();if(!deferLog)flushRows();
 }
-let exportWritingLogs=false;
-function flushRows(){if(exportWritingLogs||!sessionRows.length)return;try{const groups={};for(const r of sessionRows)(groups[r.session]||(groups[r.session]=[])).push(r);for(const [sid,rows] of Object.entries(groups)){syncPost('/log',{session:sid,events:rows});sessionRows=sessionRows.filter(r=>r.session!==sid)}logFailed=false}catch(e){logFailed=true;E('saveStatus').textContent='로그 저장 실패';console.error(e)}}
+let logWriting=null;
+function flushRows(){
+ if(logWriting)return logWriting;
+ if(!sessionRows.length)return Promise.resolve(true);
+ logWriting=(async()=>{
+  try{
+   while(sessionRows.length){
+    const sid=sessionRows[0].session,rows=sessionRows.filter(r=>r.session===sid).slice(0,1000);
+    await api('/log',{session:sid,events:rows});
+    const sent=new Set(rows.map(r=>r.id));sessionRows=sessionRows.filter(r=>!sent.has(r.id));window.EN_SAVE?.logsChanged();
+   }
+   logFailed=false;return true;
+  }catch(e){logFailed=true;console.error(e);return false}
+ })().finally(()=>{logWriting=null});
+ return logWriting;
+}
+window.EN_PENDING_LOGS=()=>sessionRows;
 function flushEdit(deferLog=false){clearTimeout(editTimer);editTimer=0;if(!session){editTime=0;return}const tex=noteLatex(),plain=plainNote(),html=cleanEditorHTML();if(tex!==baseline||plain!==baselinePlain||html!==baselineHTML){event('note_edit',{latex_delta:delta(baseline,tex),text_delta:delta(baselinePlain,plain),html_delta:delta(baselineHTML,html),cursor:cursorInfo()},editTime||now(),deferLog);baseline=tex;baselinePlain=plain;baselineHTML=html}editTime=0}
 function queueEdit(){if(!session)return;if(!editTime)editTime=now();clearTimeout(editTimer);editTimer=setTimeout(flushEdit,900)}
 const clockLabel=el('span','en-start-clock');E('enTimer').after(clockLabel);function sessionUI(){const last=session||(active.lectures||[]).at(-1);clockLabel.hidden=!last;if(last){const d=new Date(last.start);clockLabel.textContent='시작 '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');clockLabel.title=d.toLocaleString('ko-KR',{hour12:false})} E('enStart').disabled=!!session;E('enStop').disabled=!session;E('enTimer').classList.toggle('live',!!session);E('enTimer').textContent=session?'● '+fmt(now()-session.start):'00:00:00'}
-setInterval(()=>{sessionUI();if(logFailed)flushRows()},1000);
+setInterval(()=>{sessionUI();if(logFailed&&navigator.onLine&&!logWriting&&now()%15000<1000)flushRows()},1000);
 function startLecture(){if(session)return;session={id:uid(),start:now(),title:E('docTitle').value};(active.lectures||(active.lectures=[])).push(session);active.runningLecture=session.id;baseline=noteLatex();baselinePlain=plainNote();baselineHTML=cleanEditorHTML();event('lecture_start',{latex:baseline,text:baselinePlain,html:baselineHTML});if(pdf)event('page_view');persist();sessionUI();toast('강의 기록을 시작했습니다.')}
 function stopLecture(reason='user'){if(!session)return;flushEdit();event('lecture_end',{reason,latex:noteLatex(),text:plainNote()});session.end=now();active.runningLecture=null;session=null;persist();sessionUI();toast('강의 기록을 종료했습니다.')}
 E('enStart').onclick=startLecture;E('enStop').onclick=()=>stopLecture();
@@ -267,48 +281,23 @@ E('enThumb').onclick=()=>{if(!pdf)return;const b=dialog('페이지 이동'),grid
 E('enMarks').onclick=()=>{if(!pdf)return;const b=dialog('PDF 주석 목록');const only=el('label','',' 중요 표시만 '),cb=el('input');cb.type='checkbox';only.prepend(cb);b.append(only);const list=el('div');b.append(list);const render=()=>{list.replaceChildren();for(const a of marksOf().filter(a=>!cb.checked||a.important)){const row=el('div','en-logrow');row.append(el('b','',`${a.important?'★ ':''}p.${a.page} · ${a.linked?'#'+a.num:'표시'} · ${a.type} `));dialogButton(row,'이동',()=>{E('enDialog').close();setPage(a.page);hitId=a.id;drawMarks()});if(a.linked)dialogButton(row,'필기',()=>{E('enDialog').close();jumpNote(a.id)});dialogButton(row,'삭제',()=>{deleteMark(a.id);render()});list.append(row)}if(!list.children.length)list.append(el('p','','주석 없음'))};cb.onchange=render;render()};
 E('enOrig').onclick=()=>pdf&&gotoDownload(url('/original',{id:pdf.id}),pdf.name);E('enExport').onclick=async()=>{if(!pdf)return;try{const p=pdf;const blob=await api('/export-pdf',{id:p.id,annotations:marksOf(p)},true);dlBlob(safeName(p.name.replace(/\.pdf$/i,''))+'-annotated.pdf',blob);toast('주석 PDF 저장 완료')}catch(e){toast(e.message)}};
 const backupName='EngineeringNote-backup.zip';
-async function saveExportState(){
- clearTimeout(saveTimer);
- snapshotActiveNote();
- exportStateSaving=true;
- try{
-  do{
-   pendingStateSave=false;
-   await api('/state',data);
-  }while(pendingStateSave);
-  storageWarning=false;
-  E('saveStatus').textContent='✓ 디스크 저장됨';
- }catch(err){
-  storageWarning=true;
-  E('saveStatus').textContent='저장 실패 · 백업 필요';
-  throw err;
- }finally{exportStateSaving=false}
-}
+async function saveExportState(){await window.EN_SAVE.flush()}
 async function prepareBackup(){
  flushEdit(true);
- exportWritingLogs=true;
- try{
-  while(sessionRows.length){
-   const sid=sessionRows[0].session,rows=sessionRows.filter(r=>r.session===sid).slice(0,1000);
-   await api('/log',{session:sid,events:rows});
-   const sent=new Set(rows.map(r=>r.id));
-   sessionRows=sessionRows.filter(r=>!sent.has(r.id));
-  }
-  logFailed=false;
- }catch(err){logFailed=true;throw err}
- finally{exportWritingLogs=false}
+ if(!await flushRows())throw Error('강의 활동 기록을 서버에 저장하지 못했습니다.');
  await saveExportState();
 }
 E('enBackup').onclick=()=>saveExportDownload(backupFormat,backupName);
-const htmlExport=el('button','side-action','필기 HTML 내보내기 (캡처 포함)');E('enBackup').before(htmlExport);htmlExport.onclick=()=>en03SaveHTML();E('enRestore').onclick=()=>E('enRestoreFile').click();E('enRestoreFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!confirm('현재 노트 목록을 백업의 상태로 교체합니다. 먼저 별도 백업을 권장합니다. 계속할까요?')){e.target.value='';return}try{if(session)stopLecture('restore');await api('/restore',f);clearTimeout(saveTimer);store=()=>{};location.reload()}catch(err){toast(err.message);e.target.value=''}};
+const logout=el('button','side-action','서버 인증 해제');E('enBackup').after(logout);logout.onclick=async()=>{if(en03Saving||!confirm('서버 연결을 종료할까요?'))return;try{try{await prepareBackup()}catch(err){if(!confirm('서버에 저장하지 못했습니다. 현재 상태를 복구 JSON으로 다운로드한 뒤 인증을 해제할까요?'))return;window.EN_SAVE.emergency()}const r=await fetch('/logout',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN},redirect:'follow'});if(!r.ok)throw Error('인증 해제 실패');clearTimeout(saveTimer);window.EN_SAVE.stop();store=()=>{};location.replace('/')}catch(e){toast(e.message)}};
+const htmlExport=el('button','side-action','필기 HTML 내보내기 (캡처 포함)');E('enBackup').before(htmlExport);htmlExport.onclick=()=>en03SaveHTML();E('enRestore').onclick=()=>E('enRestoreFile').click();E('enRestoreFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!confirm('현재 노트 목록을 백업의 상태로 교체합니다. 먼저 별도 백업을 권장합니다. 계속할까요?')){e.target.value='';return}try{await withExportProgress(async update=>{update('현재 노트 및 기록 저장 중…');if(session)stopLecture('restore');await prepareBackup();update('백업 복원 중…');await api('/restore',f);clearTimeout(saveTimer);window.EN_SAVE.stop();store=()=>{}});location.reload()}catch(err){toast(err.message);e.target.value=''}};
 const labels={lecture_start:'강의 시작',lecture_end:'강의 종료',lecture_resume:'강의 재개',page_view:'페이지 이동',pdf_switch:'PDF 전환',pdf_open:'PDF 열기',note_edit:'필기 수정',annotation_add:'주석 추가',annotation_delete:'주석 삭제',annotation_importance:'중요 표시',note_reference:'필기 연결',page_tag:'페이지 태그',image_paste:'사진 붙여넣기',app_close:'앱 닫기',history_change:'실행 취소/다시 실행',internal_reference:'필기 내부 설명 연결'};
-E('enLogs').onclick=()=>{flushEdit();flushRows();const b=dialog('강의 활동 기록'),lectures=(active.lectures||[]).slice().reverse();if(!lectures.length){b.append(el('p','','강의 시작 버튼을 눌러 기록을 시작하세요.'));return}const select=el('select');for(const s of lectures)select.append(new Option(new Date(s.start).toLocaleString('ko-KR')+(s.end?' · 종료':' · 진행 중'),s.id));b.append(select);const controls=el('div','en-dialog-actions'),list=el('div');b.append(controls,list);let rows=[],page=0,chosen='';const render=()=>{list.replaceChildren();const slice=rows.slice(page*100,page*100+100);list.append(el('p','en-small',`${rows.length}개 이벤트 · ${page+1}/${Math.max(1,Math.ceil(rows.length/100))}`));for(const r of slice){const row=el('div','en-logrow');row.append(el('b','',`${fmt(r.elapsed_ms)} · ${labels[r.type]||r.type}${r.page?' · p.'+r.page:''}`));let content=r.type==='note_edit'?(r.text_delta?.inserted||r.latex_delta?.inserted||'')+(r.text_delta?.removed?'\n삭제: '+r.text_delta.removed:''):r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.type==='annotation_add'?`#${r.annotation.num||'-'} · ${r.annotation.type} · 좌표 ${r.annotation.rect.map(x=>x.toFixed(3)).join(', ')}`:r.pdf_name||'';if(content)row.append(el('div','',content));if(r.pdf_id&&r.page)dialogButton(row,'PDF 이동',()=>{E('enDialog').close();choosePdf(r.pdf_id);setPage(r.page)});list.append(row)}};dialogButton(controls,'이전 100개',()=>{page=Math.max(0,page-1);render()});dialogButton(controls,'다음 100개',()=>{page=Math.min(Math.max(0,Math.ceil(rows.length/100)-1),page+1);render()});dialogButton(controls,'JSONL 로그 저장',()=>gotoDownload(url('/logs',{session:select.value}),`lecture-${select.value}.jsonl`));dialogButton(controls,'텍스트 로그 저장',()=>{const s=rows.map(r=>`${fmt(r.elapsed_ms)} | ${r.page?'p.'+r.page:'-'} | ${labels[r.type]||r.type} | ${r.text_delta?.inserted||r.latex_delta?.inserted||(r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.pdf_name)||''}${r.text_delta?.removed?' [삭제: '+r.text_delta.removed+']':''}`).join('\n');download('lecture-'+select.value+'.txt',s,'text/plain;charset=utf-8')});const load=async()=>{const sid=select.value;chosen=sid;try{const response=await fetch(url('/logs',{session:sid}));if(!response.ok)throw Error('로그 읽기 실패');const text=await response.text();if(chosen!==sid)return;rows=text.trim().split('\n').filter(Boolean).map(x=>JSON.parse(x));page=0;render()}catch(e){list.textContent=e.message}};select.onchange=load;load()};
+E('enLogs').onclick=()=>{flushEdit();flushRows();const b=dialog('강의 활동 기록'),lectures=(active.lectures||[]).slice().reverse();if(!lectures.length){b.append(el('p','','강의 시작 버튼을 눌러 기록을 시작하세요.'));return}const select=el('select');for(const s of lectures)select.append(new Option(new Date(s.start).toLocaleString('ko-KR')+(s.end?' · 종료':' · 진행 중'),s.id));b.append(select);const controls=el('div','en-dialog-actions'),list=el('div');b.append(controls,list);let rows=[],page=0,chosen='';const render=()=>{list.replaceChildren();const slice=rows.slice(page*100,page*100+100);list.append(el('p','en-small',`${rows.length}개 이벤트 · ${page+1}/${Math.max(1,Math.ceil(rows.length/100))}`));for(const r of slice){const row=el('div','en-logrow');row.append(el('b','',`${fmt(r.elapsed_ms)} · ${labels[r.type]||r.type}${r.page?' · p.'+r.page:''}`));let content=r.type==='note_edit'?(r.text_delta?.inserted||r.latex_delta?.inserted||'')+(r.text_delta?.removed?'\n삭제: '+r.text_delta.removed:''):r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.type==='annotation_add'?`#${r.annotation.num||'-'} · ${r.annotation.type} · 좌표 ${r.annotation.rect.map(x=>x.toFixed(3)).join(', ')}`:r.pdf_name||'';if(content)row.append(el('div','',content));if(r.pdf_id&&r.page)dialogButton(row,'PDF 이동',()=>{E('enDialog').close();choosePdf(r.pdf_id);setPage(r.page)});list.append(row)}};dialogButton(controls,'이전 100개',()=>{page=Math.max(0,page-1);render()});dialogButton(controls,'다음 100개',()=>{page=Math.min(Math.max(0,Math.ceil(rows.length/100)-1),page+1);render()});dialogButton(controls,'JSONL 로그 저장',()=>gotoDownload(url('/logs',{session:select.value}),`lecture-${select.value}.jsonl`));dialogButton(controls,'텍스트 로그 저장',()=>{const s=rows.map(r=>`${fmt(r.elapsed_ms)} | ${r.page?'p.'+r.page:'-'} | ${labels[r.type]||r.type} | ${r.text_delta?.inserted||r.latex_delta?.inserted||(r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.pdf_name)||''}${r.text_delta?.removed?' [삭제: '+r.text_delta.removed+']':''}`).join('\n');download('lecture-'+select.value+'.txt',s,'text/plain;charset=utf-8')});const load=async()=>{const sid=select.value;chosen=sid;try{await flushRows();const response=await fetch(url('/logs',{session:sid}));if(!response.ok)throw Error('로그 읽기 실패');const text=await response.text();if(chosen!==sid)return;rows=text.trim().split('\n').filter(Boolean).map(x=>JSON.parse(x));page=0;render()}catch(e){list.textContent=e.message}};select.onchange=load;load()};
 function toolsDialog(){const b=dialog('PDF 주석 도구');const entries=[['C','circle','동그라미'],['R','rect','사각형'],['A','arrow','화살표'],['H','highlight','형광펜'],['U','underline','밑줄'],['S','capture','캡처'],['N','point','번호'],['T','quote','텍스트 인용'],['E','erase','삭제']];for(const [k,t,s] of entries){const row=el('div','tool-row');dialogButton(row,k+' · '+s,()=>{E('enDialog').close();setTool(t)});b.append(row)}const listener=e=>{const entry=entries.find(x=>x[0]===e.key.toUpperCase());if(entry){e.preventDefault();e.stopPropagation();E('enDialog').close();setTool(entry[1])}};E('enDialog').addEventListener('keydown',listener);E('enDialog').addEventListener('close',()=>E('enDialog').removeEventListener('keydown',listener),{once:true})}
 // Save the current note as a standalone HTML file, remembering a handle per note.
 function en03HandleDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('EngineeringNote-exports',1);req.onupgradeneeded=()=>req.result.createObjectStore('files');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function en03Handle(id,handle){const db=await en03HandleDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('files',handle?'readwrite':'readonly'),st=tx.objectStore('files'),req=handle?st.put(handle,id):st.get(id);let result;req.onsuccess=()=>{result=req.result};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 let en03Saving=false;const en03Handles=new Map();async function en03Prime(id){if(en03Handles.has(id))return;try{const h=await en03Handle(id);if(h&&!en03Handles.has(id))en03Handles.set(id,h)}catch{}}en03Prime(active.id);const en03OldLoad=loadDoc;loadDoc=function(d){const result=en03OldLoad(d);en03Prime(d.id);return result};
-async function en03HTML(update,packageMode=false){if(!packageMode){update('노트 저장 중…');await saveExportState();}const clone=editor.cloneNode(true),title=el('h1','',E('docTitle').value);clone.querySelectorAll('.mn-selected,.en-note-flash').forEach(x=>x.classList.remove('mn-selected','en-note-flash'));for(const x of clone.querySelectorAll('[contenteditable]'))x.removeAttribute('contenteditable');const css=document.querySelector('style').textContent;const images=[...clone.querySelectorAll('img')];for(const [index,im] of images.entries()){update('HTML 이미지 포함 중…',index,images.length);if(packageMode){const match=/^\/capture\?id=([a-f0-9]{64})$/.exec(im.getAttribute('src'));if(!match)throw Error('지원하지 않는 캡처 경로');im.setAttribute('src','captures/'+match[1]+'.png');continue}const response=await fetch(im.getAttribute('src'));if(!response.ok)throw Error('캡처 파일 읽기 실패');const blob=await response.blob();im.src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob)})}return '<!doctype html><html lang="ko"><meta charset="utf-8"><title>EngineeringNote</title><style>'+css+'\nbody{overflow:auto;padding:35px;max-width:1000px;margin:auto}.editor{min-height:0}.en-ref img{max-height:none;max-width:100%}</style>'+title.outerHTML+clone.outerHTML+'</html>'}
+async function en03HTML(update,packageMode=false){if(!packageMode){update('현재 필기 HTML 생성 중…');snapshotActiveNote();store();}const clone=editor.cloneNode(true),title=el('h1','',E('docTitle').value);clone.querySelectorAll('.mn-selected,.en-note-flash').forEach(x=>x.classList.remove('mn-selected','en-note-flash'));for(const x of clone.querySelectorAll('[contenteditable]'))x.removeAttribute('contenteditable');const css=document.querySelector('style').textContent;const images=[...clone.querySelectorAll('img')];for(const [index,im] of images.entries()){update('HTML 이미지 포함 중…',index,images.length);if(packageMode){const match=/^\/capture\?id=([a-f0-9]{64})$/.exec(im.getAttribute('src'));if(!match)throw Error('지원하지 않는 캡처 경로');im.setAttribute('src','captures/'+match[1]+'.png');continue}const response=await fetch(im.getAttribute('src'));if(!response.ok)throw Error('캡처 파일 읽기 실패');const blob=await response.blob();im.src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob)})}return '<!doctype html><html lang="ko"><meta charset="utf-8"><title>EngineeringNote</title><style>'+css+'\nbody{overflow:auto;padding:35px;max-width:1000px;margin:auto}.editor{min-height:0}.en-ref img{max-height:none;max-width:100%}</style>'+title.outerHTML+clone.outerHTML+'</html>'}
 const backupFormat={ext:'.zip',label:'전체 ZIP 백업',mime:'application/zip'};
 const lectureZipFormat={ext:'.zip',label:'강의자료 통합 ZIP (현재 노트)',mime:'application/zip'};
 const noteExportFormats=[
@@ -343,7 +332,7 @@ async function withExportProgress(work){
 }
 async function backupStream(update){
  update('노트 및 활동 기록 저장 중…');
- await prepareBackup();
+ try{await prepareBackup()}catch(err){if(!confirm('현재 변경을 저장하지 못했습니다. 서버에 이미 저장된 데이터만 백업할까요?'))throw err}
  update('전체 백업 ZIP 생성 중…');
  return zipResponseStream(await fetch('/backup'),update);
 }
@@ -355,7 +344,7 @@ async function lectureZipStream(update){
  const exports={html:await en03HTML(update,true),tex:exportTex(),text:E('docTitle').value+'\n\n'+plainNote()+'\n'};
  if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
  update('강의자료 ZIP 생성 중…');
- const response=await fetch('/export-lecture',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({note_id:doc.id,exports})});
+ const response=await fetch('/export-lecture',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':'application/json'},body:JSON.stringify({note_id:doc.id,exports})});
  return zipResponseStream(response,update);
 }
 async function zipResponseStream(response,update){
@@ -483,6 +472,6 @@ const legacySanitize=sanitize;sanitize=function(html){const t=el('template');t.i
 // Protect the live note before serializing; do not store transient selection classes.
 const initialHTML=editor.innerHTML;const sanitized=sanitizeEN(initialHTML);if(initialHTML!==sanitized){editor.innerHTML=sanitized;record(true);persist()}
 for(const d of data.docs)if(d!==active)d.html=sanitizeEN(d.html);
-openNotePdf();resumeLecture();sessionUI();E('enTools').querySelector('[data-tool=select]').classList.add('active');
+openNotePdf();resumeLecture();sessionUI();E('enTools').querySelector('[data-tool=select]').classList.add('active');window.EN_SAVE.start();
 
 })();
