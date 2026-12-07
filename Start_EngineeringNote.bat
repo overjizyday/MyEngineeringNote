@@ -21,7 +21,7 @@ if not errorlevel 1 goto run
 if errorlevel 1 goto fail
 :run
  echo Starting EngineeringNote v0.3.6. Keep this window open.
-".venv\Scripts\python.exe" server.py
+".venv\Scripts\python.exe" server.py --open-browser
 if errorlevel 1 goto fail
 exit /b 0
 :no_python

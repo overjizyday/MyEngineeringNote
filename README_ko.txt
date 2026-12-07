@@ -1,3 +1,13 @@
+EngineeringNote 서버 접속 방식 (MyRoutine 호환 운영)
+
+- Python 3.10 이상. Windows/크롬북 Linux 등에서 서버를 실행하고 다른 기기는 브라우저로 접속합니다. MyRoutine과는 별도 프로그램, 별도 데이터, 별도 인증 키이며 포트 8764를 유지합니다.
+- Windows는 기존 Start_EngineeringNote.bat 사용. 최초 로그인에서 서버 콘솔에 표시되는 데이터 폴더의 token.txt (64자리)를 입력합니다. 키는 재시작해도 유지되며 ZIP 백업에는 포함하지 않습니다. 공유하지 마세요.
+- 크롬북 Linux 터미널: 프로젝트 폴더에서 python3 -m venv .venv, source .venv/bin/activate, python -m pip install -r requirements.txt 실행. 이후 python server.py --host 127.0.0.1 --port 8764 --no-browser. MyRoutine 포트 8765는 그대로 유지합니다.
+- Tailscale HTTPS Serve 사용 권장: 이미 운영 중인 MyRoutine Serve와 별도 HTTPS 포트(예: 8443)를 선택합니다. 서버를 python server.py --host 127.0.0.1 --port 8764 --no-browser --public-origin https://<크롬북의 실제 MagicDNS 이름>:8443 로 실행하고, 같은 크롬북에서 tailscale serve --bg --https=8443 http://127.0.0.1:8764 를 실행합니다. tailscale serve status로 기존 MyRoutine 매핑이 유지되는지 확인합니다. 브라우저에서 해당 HTTPS 주소 접속 후 인증 키 입력. Serve는 tailnet 전용이며 Funnel/공개 포트포워딩 금지. 실제 도메인/포트는 자신의 환경에 맞춰 입력하세요.
+- Tailscale IPv4 직접 접속도 지원: python server.py --host <크롬북 Tailscale IPv4> --port 8764 --no-browser. 브라우저에서 http://<같은 IPv4>:8764. 직접 바인딩이 불가능한 환경만 --host 0.0.0.0 사용(신뢰할 수 있는 사설 네트워크 한정). HTTP 원격 접속은 브라우저 저장 위치 선택 대신 다운로드 방식으로 동작할 수 있습니다. HTTPS Serve 권장.
+- 데이터는 기존 기본 경로(Windows %LOCALAPPDATA%/EngineeringNote-v0.1, Linux ~/EngineeringNote-v0.1) 및 --data 옵션 그대로 유지. 다른 서버로 옮길 때 기존 앱에서 전체 ZIP 백업을 내려받은 뒤 새 서버에서 전체 ZIP 복원. 기존 PC의 데이터가 자동 전송되지는 않습니다.
+- 여러 기기에서 조회 가능하나 동시 편집 병합은 지원하지 않습니다. 다른 기기에서 상태를 저장했으면 오래된 페이지의 저장/복원을 거부합니다. 필기를 복사해 보관한 뒤 다시 연결하세요. 인증 해제는 사이드바 메뉴. Ctrl+Shift+S 강의 ZIP 내보내기 유지.
+
 EngineeringNote v0.3.6 — 변경 사항은 업데이트 진행상황.txt 참고
 이전 버전의 변경 사항은 V0.3.1_업데이트.txt 참고
 
