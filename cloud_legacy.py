@@ -1,6 +1,7 @@
 from __future__ import annotations
 import argparse, hashlib, io, json, os, re, secrets, sys, tempfile, threading, webbrowser, zipfile
 from pathlib import Path
+from access_log import AccessLogMixin
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -138,8 +139,7 @@ def write_lecture_zip(z,note,exports):
                 if row.get('note_id')==note['id']:
                     out.write((lecture_log_text(row)+'\n').encode('utf-8'))
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self,*a): pass
+class Handler(AccessLogMixin, BaseHTTPRequestHandler):
     def send(self,raw,kind='application/json',code=200):
         if isinstance(raw,(dict,list)) or raw is None: raw=json.dumps(raw,ensure_ascii=False).encode('utf-8')
         self.send_response(code); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(raw)
