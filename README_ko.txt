@@ -1,3 +1,5 @@
+Linux/Chromebook: ~/MyEngineeringNote에서 .venv/bin/python server.py 실행(기존 SQLite 설정 및 포트 유지). Windows와 이전 JSON 모드는 --local. 자세한 내용 README_SERVER_ko.md.
+
 인증 방식 변경: MyRoutine과 동일하게 고정 인증 키를 Authorization: Bearer 헤더로 API 요청에 사용합니다. 접속 주소 등록은 필요하지 않으며 기존 --public-origin 인자는 호환용으로만 무시됩니다. 기존 token.txt를 그대로 사용하고 업데이트 후 브라우저에서 한 번 다시 로그인하세요. 개인 브라우저의 localStorage에 인증 키를 저장하고, PDF/캡처 등 네이티브 파일 열기에는 읽기 전용 HttpOnly 쿠키를 사용합니다. 인증 해제 메뉴로 저장된 키와 쿠키를 지웁니다. 공용 인터넷에 HTTP 서버를 노출하지 마세요.
 
 서버 안정성 및 복구 (원격 서버 변경 후)

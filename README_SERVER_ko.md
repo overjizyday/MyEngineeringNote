@@ -1,3 +1,16 @@
+# 크롬북 Python 직접 실행 (권장)
+
+기존 서버를 종료하고 동기화·백업한 후 `~/MyEngineeringNote`의 최신 main에서 다음을 실행하세요.
+
+```sh
+cd ~/MyEngineeringNote
+.venv/bin/python server.py
+```
+
+Linux에서는 `server.py`가 SQLite 클라우드 서버를 실행합니다. 기존 `~/.config/engineeringnote/config.json`의 데이터/백업 경로와 포트(보통 8763)를 유지합니다. Crostini의 Tailscale TCP Serve는 필요한 경우 현재 IP로 자동 설정하며, 다른 포트의 매핑은 변경하지 않습니다. Ctrl+C로 종료합니다. 인증 키는 실제 데이터 폴더의 `token.txt`입니다. Windows 로컬 모드는 `server.py --local`(Windows 기본값), Linux에서도 예전 JSON 모드는 `--local`로 실행 가능합니다.
+
+이전 -v040 백그라운드 서버는 한 번만 `cd ~/MyEngineeringNote-v040 && bash phone_server.sh stop`으로 종료하세요. 새 Python 서버는 기존 감독 프로세스와 동시 실행하지 않습니다. 백업/검사는 직접 실행 서버를 종료한 뒤 `python server.py --backup ~/EngineeringNote-backup.zip`, `python server.py --check`로 실행할 수 있습니다. 기존 감독 및 자동 업데이트/롤백 스크립트는 계속 제공됩니다. 직접 실행 중에는 업데이트 적용을 거부하여 SQLite를 보호합니다. 직접 실행을 선택하면 재시작은 수동이며, 자동 재시작은 기존 감독 방식에서 제공됩니다.
+
 # 통합 v0.4.3 안내
 
 기존 `~/EngineeringNote-data/cloud.sqlite3`, PDF, 캡처, 로그 및 설정을 그대로 사용합니다. `bash chromebook_server.sh`로 Tailscale 전달을 자동 설정하고 기존 포트 8763을 유지합니다. 새 인증 키는 `cat ~/EngineeringNote-data/token.txt`로 확인합니다(실제 data_dir 기준). 기존 비밀번호도 호환됩니다. Bearer 인증은 주소 등록을 요구하지 않지만 네트워크 출발지 제한은 유지됩니다. Windows 로컬 모드는 기존 main의 서버를 유지합니다. Ctrl+Shift+S는 현재 강의 ZIP, 사이드바는 전체 백업입니다.

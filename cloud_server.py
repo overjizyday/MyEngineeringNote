@@ -484,14 +484,14 @@ class HTTPError(Exception):
         super().__init__(message)
 
 
-def main():
+def main(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--config',default=os.getenv('EN_CLOUD_CONFIG','~/.config/engineeringnote/config.json'))
     actions=parser.add_mutually_exclusive_group()
     actions.add_argument('--set-password',action='store_true')
     actions.add_argument('--check',action='store_true')
     actions.add_argument('--backup',type=Path)
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if os.name!='nt':
         os.umask(0o077)
     config=read_config(args.config)
@@ -512,7 +512,7 @@ def main():
                 raise ValueError('SQLite 무결성 검사 실패')
         print('클라우드 데이터와 앱 구조 확인 완료');return
     http=CloudHTTP(config,store)
-    print(f'EngineeringNote Cloud v{legacy.VERSION}\nData: {legacy.DATA}\nToken file: {legacy.DATA / "token.txt"}',flush=True)
+    print(f'EngineeringNote Cloud v{legacy.VERSION}\nURL: {config["origin"]}\nData: {legacy.DATA}\nToken file: {legacy.DATA / "token.txt"}\nCtrl+C to stop.',flush=True)
     if config.get('automatic_backup',True):
         threading.Thread(target=http.backup_loop,daemon=True).start()
     try:
