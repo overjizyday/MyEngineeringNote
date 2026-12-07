@@ -24,6 +24,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import cloud_legacy as legacy
+from access_log import event as log_event
 from cloud_backup import backup, file_hash, import_archive, maintain_backups, verified_backup
 from cloud_store import CloudStore, encode, stamp
 from cloud_transport import DEFAULT_PORT, http_origin, ip_literal, server_url, source_allowed, tailnet_address
@@ -154,10 +155,14 @@ class CloudHTTP(legacy.ThreadingHTTPServer):
         with self.backup_lock:
             try:
                 target=maintain_backups(self.store,legacy.DATA,self.config)
+                fingerprint=(target.name,target.stat().st_mtime_ns)
+                if getattr(self,'_last_logged_backup',None)!=fingerprint:
+                    log_event('자동 백업 확인 완료'); self._last_logged_backup=fingerprint
                 self.backup_status={'at':stamp(),'ok':True,'file':target.name}
             except Exception as err:
                 self.backup_status={'at':stamp(),'ok':False,'type':'저장 공간 부족' if getattr(err,'errno',None)==errno.ENOSPC else type(err).__name__}
                 self.errors.append(self.backup_status)
+                log_event('백업 실패: '+type(err).__name__)
 
     def manual_backup(self):
         with self.backup_lock:
@@ -166,9 +171,11 @@ class CloudHTTP(legacy.ThreadingHTTPServer):
                 target=Path(self.config['backup_dir']).expanduser()/name
                 verified_backup(target,lambda path:backup(path,self.store,legacy.DATA))
                 self.backup_status={'at':stamp(),'ok':True,'file':name}
+                log_event('수동 백업 완료')
             except Exception as err:
                 self.backup_status={'at':stamp(),'ok':False,'type':'저장 공간 부족' if getattr(err,'errno',None)==errno.ENOSPC else type(err).__name__}
                 self.errors.append(self.backup_status)
+                log_event('백업 실패: '+type(err).__name__)
         return self.backup_status
 
     def update_check(self):

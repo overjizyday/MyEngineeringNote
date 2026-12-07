@@ -2,6 +2,7 @@ from __future__ import annotations
 import argparse, hashlib, hmac, io, json, os, re, secrets, sys, tempfile, threading, time, webbrowser, zipfile
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
+from access_log import AccessLogMixin, event as log_event
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -219,10 +220,9 @@ def write_lecture_zip(z,note,exports):
                 if row.get('note_id')==note['id']:
                     out.write((lecture_log_text(row)+'\n').encode('utf-8'))
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(AccessLogMixin, BaseHTTPRequestHandler):
     def setup(self):
         super().setup(); self.connection.settimeout(120)
-    def log_message(self,*a): pass
     def send(self,raw,kind='application/json',code=200):
         if isinstance(raw,(dict,list)) or raw is None: raw=json.dumps(raw,ensure_ascii=False).encode('utf-8')
         self.send_response(code); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('X-Frame-Options','DENY'); self.end_headers(); self.wfile.write(raw)
@@ -410,9 +410,13 @@ if __name__=='__main__':
     if args.open_browser and not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(f'http://127.0.0.1:{args.port}/')).start()
     stop=threading.Event()
     def backup_worker():
+        last=None
         while not stop.is_set():
-            try: automatic_backup()
-            except Exception as e: print('Automatic backup failed:',e,flush=True)
+            try:
+                target=automatic_backup()
+                if target and target!=last:
+                    log_event('자동 백업 확인 완료'); last=target
+            except Exception as e: log_event('자동 백업 실패: '+type(e).__name__)
             stop.wait(300)
     threading.Thread(target=backup_worker,daemon=True).start()
     try: server.serve_forever()
