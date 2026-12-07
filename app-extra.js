@@ -299,7 +299,7 @@ async function prepareBackup(){
  finally{exportWritingLogs=false}
  await saveExportState();
 }
-E('enBackup').onclick=()=>saveExportDownload(zipFormat,backupName);
+E('enBackup').onclick=()=>saveExportDownload(backupFormat,backupName);
 const htmlExport=el('button','side-action','필기 HTML 내보내기 (캡처 포함)');E('enBackup').before(htmlExport);htmlExport.onclick=()=>en03SaveHTML();E('enRestore').onclick=()=>E('enRestoreFile').click();E('enRestoreFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!confirm('현재 노트 목록을 백업의 상태로 교체합니다. 먼저 별도 백업을 권장합니다. 계속할까요?')){e.target.value='';return}try{if(session)stopLecture('restore');await api('/restore',f);clearTimeout(saveTimer);store=()=>{};location.reload()}catch(err){toast(err.message);e.target.value=''}};
 const labels={lecture_start:'강의 시작',lecture_end:'강의 종료',lecture_resume:'강의 재개',page_view:'페이지 이동',pdf_switch:'PDF 전환',pdf_open:'PDF 열기',note_edit:'필기 수정',annotation_add:'주석 추가',annotation_delete:'주석 삭제',annotation_importance:'중요 표시',note_reference:'필기 연결',page_tag:'페이지 태그',image_paste:'사진 붙여넣기',app_close:'앱 닫기',history_change:'실행 취소/다시 실행',internal_reference:'필기 내부 설명 연결'};
 E('enLogs').onclick=()=>{flushEdit();flushRows();const b=dialog('강의 활동 기록'),lectures=(active.lectures||[]).slice().reverse();if(!lectures.length){b.append(el('p','','강의 시작 버튼을 눌러 기록을 시작하세요.'));return}const select=el('select');for(const s of lectures)select.append(new Option(new Date(s.start).toLocaleString('ko-KR')+(s.end?' · 종료':' · 진행 중'),s.id));b.append(select);const controls=el('div','en-dialog-actions'),list=el('div');b.append(controls,list);let rows=[],page=0,chosen='';const render=()=>{list.replaceChildren();const slice=rows.slice(page*100,page*100+100);list.append(el('p','en-small',`${rows.length}개 이벤트 · ${page+1}/${Math.max(1,Math.ceil(rows.length/100))}`));for(const r of slice){const row=el('div','en-logrow');row.append(el('b','',`${fmt(r.elapsed_ms)} · ${labels[r.type]||r.type}${r.page?' · p.'+r.page:''}`));let content=r.type==='note_edit'?(r.text_delta?.inserted||r.latex_delta?.inserted||'')+(r.text_delta?.removed?'\n삭제: '+r.text_delta.removed:''):r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.type==='annotation_add'?`#${r.annotation.num||'-'} · ${r.annotation.type} · 좌표 ${r.annotation.rect.map(x=>x.toFixed(3)).join(', ')}`:r.pdf_name||'';if(content)row.append(el('div','',content));if(r.pdf_id&&r.page)dialogButton(row,'PDF 이동',()=>{E('enDialog').close();choosePdf(r.pdf_id);setPage(r.page)});list.append(row)}};dialogButton(controls,'이전 100개',()=>{page=Math.max(0,page-1);render()});dialogButton(controls,'다음 100개',()=>{page=Math.min(Math.max(0,Math.ceil(rows.length/100)-1),page+1);render()});dialogButton(controls,'JSONL 로그 저장',()=>gotoDownload(url('/logs',{session:select.value}),`lecture-${select.value}.jsonl`));dialogButton(controls,'텍스트 로그 저장',()=>{const s=rows.map(r=>`${fmt(r.elapsed_ms)} | ${r.page?'p.'+r.page:'-'} | ${labels[r.type]||r.type} | ${r.text_delta?.inserted||r.latex_delta?.inserted||(r.type==='internal_reference'?`${r.number} · ${r.source_text}`:r.pdf_name)||''}${r.text_delta?.removed?' [삭제: '+r.text_delta.removed+']':''}`).join('\n');download('lecture-'+select.value+'.txt',s,'text/plain;charset=utf-8')});const load=async()=>{const sid=select.value;chosen=sid;try{const response=await fetch(url('/logs',{session:sid}));if(!response.ok)throw Error('로그 읽기 실패');const text=await response.text();if(chosen!==sid)return;rows=text.trim().split('\n').filter(Boolean).map(x=>JSON.parse(x));page=0;render()}catch(e){list.textContent=e.message}};select.onchange=load;load()};
@@ -308,13 +308,14 @@ function toolsDialog(){const b=dialog('PDF 주석 도구');const entries=[['C','
 function en03HandleDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('EngineeringNote-exports',1);req.onupgradeneeded=()=>req.result.createObjectStore('files');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function en03Handle(id,handle){const db=await en03HandleDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('files',handle?'readwrite':'readonly'),st=tx.objectStore('files'),req=handle?st.put(handle,id):st.get(id);let result;req.onsuccess=()=>{result=req.result};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 let en03Saving=false;const en03Handles=new Map();async function en03Prime(id){if(en03Handles.has(id))return;try{const h=await en03Handle(id);if(h&&!en03Handles.has(id))en03Handles.set(id,h)}catch{}}en03Prime(active.id);const en03OldLoad=loadDoc;loadDoc=function(d){const result=en03OldLoad(d);en03Prime(d.id);return result};
-async function en03HTML(update){update('노트 저장 중…');await saveExportState();const clone=editor.cloneNode(true),title=el('h1','',E('docTitle').value);clone.querySelectorAll('.mn-selected,.en-note-flash').forEach(x=>x.classList.remove('mn-selected','en-note-flash'));for(const x of clone.querySelectorAll('[contenteditable]'))x.removeAttribute('contenteditable');const css=document.querySelector('style').textContent;const images=[...clone.querySelectorAll('img')];for(const [index,im] of images.entries()){update('HTML 이미지 포함 중…',index,images.length);const response=await fetch(im.getAttribute('src'));if(!response.ok)throw Error('캡처 파일 읽기 실패');const blob=await response.blob();im.src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob)})}return '<!doctype html><html lang="ko"><meta charset="utf-8"><title>EngineeringNote</title><style>'+css+'\nbody{overflow:auto;padding:35px;max-width:1000px;margin:auto}.editor{min-height:0}.en-ref img{max-height:none;max-width:100%}</style>'+title.outerHTML+clone.outerHTML+'</html>'}
-const zipFormat={ext:'.zip',label:'통합 ZIP 백업',mime:'application/zip'};
+async function en03HTML(update,packageMode=false){if(!packageMode){update('노트 저장 중…');await saveExportState();}const clone=editor.cloneNode(true),title=el('h1','',E('docTitle').value);clone.querySelectorAll('.mn-selected,.en-note-flash').forEach(x=>x.classList.remove('mn-selected','en-note-flash'));for(const x of clone.querySelectorAll('[contenteditable]'))x.removeAttribute('contenteditable');const css=document.querySelector('style').textContent;const images=[...clone.querySelectorAll('img')];for(const [index,im] of images.entries()){update('HTML 이미지 포함 중…',index,images.length);if(packageMode){const match=/^\/capture\?id=([a-f0-9]{64})$/.exec(im.getAttribute('src'));if(!match)throw Error('지원하지 않는 캡처 경로');im.setAttribute('src','captures/'+match[1]+'.png');continue}const response=await fetch(im.getAttribute('src'));if(!response.ok)throw Error('캡처 파일 읽기 실패');const blob=await response.blob();im.src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob)})}return '<!doctype html><html lang="ko"><meta charset="utf-8"><title>EngineeringNote</title><style>'+css+'\nbody{overflow:auto;padding:35px;max-width:1000px;margin:auto}.editor{min-height:0}.en-ref img{max-height:none;max-width:100%}</style>'+title.outerHTML+clone.outerHTML+'</html>'}
+const backupFormat={ext:'.zip',label:'전체 ZIP 백업',mime:'application/zip'};
+const lectureZipFormat={ext:'.zip',label:'강의자료 통합 ZIP (현재 노트)',mime:'application/zip'};
 const noteExportFormats=[
  {ext:'.html',label:'HTML',mime:'text/html',content:en03HTML},
  {ext:'.tex',label:'LaTeX',mime:'application/x-tex',content:()=>exportTex()},
  {ext:'.txt',label:'텍스트',mime:'text/plain',content:()=>E('docTitle').value+'\n\n'+plainNote()+'\n'},
- zipFormat
+ lectureZipFormat
 ];
 async function withExportProgress(work){
  const dialog=el('dialog','en-export-progress'),heading=el('h2','','내보내는 중');
@@ -343,9 +344,25 @@ async function withExportProgress(work){
 async function backupStream(update){
  update('노트 및 활동 기록 저장 중…');
  await prepareBackup();
- update('통합 ZIP 생성 중…');
- const response=await fetch('/backup');
- if(!response.ok||!response.body)throw Error('통합 백업을 가져오지 못했습니다.');
+ update('전체 백업 ZIP 생성 중…');
+ return zipResponseStream(await fetch('/backup'),update);
+}
+async function lectureZipStream(update){
+ const doc=active;
+ update('현재 노트 및 활동 기록 저장 중…');
+ await prepareBackup();
+ if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+ const exports={html:await en03HTML(update,true),tex:exportTex(),text:E('docTitle').value+'\n\n'+plainNote()+'\n'};
+ if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+ update('강의자료 ZIP 생성 중…');
+ const response=await fetch('/export-lecture',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({note_id:doc.id,exports})});
+ return zipResponseStream(response,update);
+}
+async function zipResponseStream(response,update){
+ if(!response.ok||!response.body){
+  let message;try{message=(await response.json()).error}catch{}
+  throw Error(message||'ZIP을 가져오지 못했습니다.');
+ }
  const total=Number(response.headers.get('Content-Length'));
  let received=0;
  update('ZIP 저장 중…',0,total);
@@ -359,8 +376,8 @@ async function backupStream(update){
 }
 async function writeExport(format,name,handle=null){
  await withExportProgress(async update=>{
-  if(format===zipFormat){
-   const stream=await backupStream(update);
+  if(format===backupFormat||format===lectureZipFormat){
+   const stream=await (format===backupFormat?backupStream(update):lectureZipStream(update));
    if(handle)await stream.pipeTo(await handle.createWritable());
    else dlBlob(name,await new Response(stream,{headers:{'Content-Type':format.mime}}).blob());
    return;
@@ -409,7 +426,7 @@ async function exportNote(){
   const b=dialog('필기 내보내기');
   for(const format of noteExportFormats)dialogButton(b,format.label+' ('+format.ext+')',()=>{
    E('enDialog').close();
-   if(active===doc)saveExportDownload(format,format===zipFormat?backupName:name+format.ext);
+   if(active===doc)saveExportDownload(format,name+format.ext);
   });
   return;
  }

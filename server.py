@@ -1,6 +1,7 @@
 from __future__ import annotations
 import argparse, hashlib, io, json, os, re, secrets, sys, tempfile, threading, webbrowser, zipfile
 from pathlib import Path
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
@@ -58,6 +59,76 @@ def annotated_pdf(path,annotations):
             if a.get('linked'):
                 pos=norm_point(p,min(r[0],r[2]),min(r[1],r[3])); p.insert_text(pos+fitz.Point(2,10),str(a.get('num','')),fontsize=10,color=c,rotate=p.rotation)
         return d.tobytes(garbage=3,deflate=True)
+
+class LectureImages(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids=set()
+    def handle_starttag(self,tag,attrs):
+        if tag!='img': return
+        src=dict(attrs).get('src') or ''
+        match=re.fullmatch(r'/capture\?id=([a-f0-9]{64})',src)
+        if match: self.ids.add(match.group(1))
+
+def lecture_pdf_name(name):
+    # Numbered filenames avoid collisions, Windows reserved names and ZIP traversal.
+    name=re.sub(r'\.pdf$','',str(name or 'lecture'),flags=re.I)
+    name=re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',name).strip(' .')[:60].rstrip(' .')
+    return name or 'lecture'
+
+LECTURE_EVENT_LABELS={
+    'lecture_start':'강의 시작','lecture_end':'강의 종료','lecture_resume':'강의 재개',
+    'page_view':'페이지 이동','pdf_switch':'PDF 전환','pdf_open':'PDF 열기',
+    'note_edit':'필기 수정','annotation_add':'주석 추가','annotation_delete':'주석 삭제',
+    'annotation_importance':'중요 표시','note_reference':'필기 연결','page_tag':'페이지 태그',
+    'image_paste':'사진 붙여넣기','app_close':'앱 닫기','history_change':'실행 취소/다시 실행',
+    'internal_reference':'필기 내부 설명 연결',
+}
+def lecture_log_text(row):
+    seconds=max(0,int(row.get('elapsed_ms',0) or 0)//1000)
+    clock=f'{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}'
+    kind=row.get('type','')
+    delta=row.get('text_delta') or {}
+    content=delta.get('inserted') or (row.get('latex_delta') or {}).get('inserted')
+    if not content:
+        content=(f"{row.get('number','')} · {row.get('source_text','')}" if kind=='internal_reference' else row.get('pdf_name')) or ''
+    if delta.get('removed'): content+=f" [삭제: {delta['removed']}]"
+    page=f"p.{row['page']}" if row.get('page') else '-'
+    return f"{clock} | {page} | {LECTURE_EVENT_LABELS.get(kind,kind)} | {content}"
+
+def write_lecture_zip(z,note,exports):
+    # Only the selected note's attachments and sessions are in scope.
+    for key,name in (('html','note.html'),('tex','note.tex'),('text','note.txt')):
+        if not isinstance(exports.get(key),str): raise ValueError('필기 내보내기 형식 오류')
+        z.writestr(name,exports[key].encode('utf-8'))
+    images=LectureImages(); images.feed(note.get('html') or ''); images.close()
+    for index,p in enumerate(note.get('pdfs') or [],1):
+        source=pdfpath(p['id'])
+        stem=f"{index:02d}-{lecture_pdf_name(p.get('name'))}"
+        z.write(source,f'pdf/{stem}-original.pdf',compress_type=zipfile.ZIP_STORED)
+        marks=p.get('marks') or []
+        with PDF_LOCK: annotated=annotated_pdf(source,marks)
+        z.writestr(f'pdf/{stem}-annotated.pdf',annotated,compress_type=zipfile.ZIP_STORED)
+        for mark in marks:
+            if mark.get('capture'): images.ids.add(ident(mark['capture'],HEX))
+    for key in sorted(images.ids):
+        z.write(DATA/'captures'/(key+'.png'),f'captures/{key}.png',compress_type=zipfile.ZIP_STORED)
+    for index,lecture in enumerate(note.get('lectures') or [],1):
+        sid=ident(lecture['id']); source=DATA/'logs'/(sid+'.jsonl')
+        if not source.is_file(): continue
+        stem=f'logs/{index:02d}-lecture-{sid}'
+        with source.open(encoding='utf-8') as f, z.open(stem+'.jsonl','w') as out:
+            for line in f:
+                if not line.strip(): continue
+                row=json.loads(line)
+                if row.get('note_id')==note['id']:
+                    out.write((line.rstrip('\r\n')+'\n').encode('utf-8'))
+        with source.open(encoding='utf-8') as f, z.open(stem+'.txt','w') as out:
+            for line in f:
+                if not line.strip(): continue
+                row=json.loads(line)
+                if row.get('note_id')==note['id']:
+                    out.write((lecture_log_text(row)+'\n').encode('utf-8'))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -160,6 +231,19 @@ class Handler(BaseHTTPRequestHandler):
                 a=self.obj()
                 with PDF_LOCK: raw=annotated_pdf(pdfpath(a['id']),a['annotations'])
                 self.send(raw,'application/pdf')
+            elif path=='/export-lecture':
+                a=self.obj(); note_id=ident(a['note_id']); exports=a['exports']
+                with tempfile.TemporaryFile() as f:
+                    with LOCK:
+                        note=next((d for d in (state() or {}).get('docs',[]) if d.get('id')==note_id),None)
+                        if note is None: raise ValueError('현재 노트를 찾을 수 없습니다.')
+                        with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z:
+                            write_lecture_zip(z,note,exports)
+                    size=f.tell(); f.seek(0)
+                    self.send_response(200); self.send_header('Content-Type','application/zip')
+                    self.send_header('Content-Disposition','attachment; filename="EngineeringNote-lecture.zip"')
+                    self.send_header('Content-Length',str(size)); self.send_header('Cache-Control','no-store'); self.end_headers()
+                    while chunk:=f.read(1024*1024): self.wfile.write(chunk)
             elif path=='/restore':
                 raw=self.body()
                 with LOCK,zipfile.ZipFile(io.BytesIO(raw)) as z:
