@@ -76,6 +76,7 @@ class AuthError(Exception): pass
 class ConflictError(Exception): pass
 MAX_UPLOAD=350*1024*1024
 ACTIVE_TABS={}
+LOG_IDS={}
 BACKUP_KEEP=7
 BACKUP_INTERVAL=24*60*60
 
@@ -380,9 +381,30 @@ class Handler(BaseHTTPRequestHandler):
                 self.send({'id':key})
             elif path=='/log':
                 a=self.obj(); sid=ident(a['session']); rows=a['events']; assert isinstance(rows,list) and len(rows)<=1000,'로그 형식 오류'
-                with LOCK, (DATA/'logs'/(sid+'.jsonl')).open('a',encoding='utf-8',newline='\n') as f:
-                    for row in rows: f.write(json.dumps(row,ensure_ascii=False,separators=(',',':'))+'\n')
-                    f.flush(); os.fsync(f.fileno())
+                with LOCK:
+                    target=DATA/'logs'/(sid+'.jsonl')
+                    if sid not in LOG_IDS:
+                        seen=set()
+                        if target.exists():
+                            with target.open(encoding='utf-8') as f:
+                                for line in f:
+                                    try:
+                                        old=json.loads(line); key=old.get('id')
+                                        if isinstance(key,str): seen.add(key)
+                                    except (ValueError,AttributeError): continue
+                        LOG_IDS[sid]=seen
+                    seen=LOG_IDS[sid]; fresh=set()
+                    try:
+                        with target.open('a',encoding='utf-8',newline='\n') as f:
+                            for row in rows:
+                                key=row.get('id')
+                                if isinstance(key,str) and (key in seen or key in fresh): continue
+                                f.write(json.dumps(row,ensure_ascii=False,separators=(',',':'))+'\n')
+                                if isinstance(key,str): fresh.add(key)
+                            f.flush(); os.fsync(f.fileno())
+                        seen.update(fresh)
+                    except Exception:
+                        LOG_IDS.pop(sid,None); raise
                 self.send({'ok':True})
             elif path=='/export-pdf':
                 a=self.obj()
@@ -414,7 +436,7 @@ class Handler(BaseHTTPRequestHandler):
                     automatic_backup(force=True)
                     for name in names:
                         if name!='notes.json': atomic(DATA/name,z.read(name))
-                    atomic(DATA/'notes.json',z.read('notes.json'))
+                    atomic(DATA/'notes.json',z.read('notes.json')); LOG_IDS.clear()
                 self.send({'ok':True})
             else: self.send({'error':'not found'},code=404)
         except Exception as e: self.fail(e)

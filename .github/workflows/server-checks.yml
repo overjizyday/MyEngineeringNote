@@ -20,3 +20,6 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: node --check app-extra.js
+      - run: node --check app-state.js
+      - run: python tests/check_inline_js.py
+      - run: node --test tests/test_save_queue.js

@@ -5,15 +5,14 @@
  const prefix='EngineeringNote-draft-v1:';
  const client=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);
  const key=prefix+client;
- let ready=false, stopped=false, base='', busy=null, conflict=false, connected=true, localOK=true, draftRaw='', queued=false, lastPeers=0, lastBackup='';
+ let ready=false, stopped=false, base='', busy=null, conflict=false, connected=true, localOK=true, queued=false, lastPeers=0, lastBackup='';
  function status(message){E('saveStatus').textContent=message;E('saveStatus').title=lastPeers+'개 활성 탭 · '+(lastBackup?'최근 자동 백업 '+lastBackup:'자동 백업 기록 없음');}
  function localDraft(raw){
-  draftRaw=raw;
-  try{localStorage.setItem(key,JSON.stringify({version:1,time:Date.now(),revision:window.EN_REVISION,state:JSON.parse(raw)}));localOK=true}
+  try{localStorage.setItem(key,JSON.stringify({version:1,time:Date.now(),revision:window.EN_REVISION,state:JSON.parse(raw),pendingLogs:window.EN_PENDING_LOGS?.()||[]}));localOK=true}
   catch{localOK=false}
  }
  function clearDraft(){
-  draftRaw='';
+  if(window.EN_PENDING_LOGS?.().length){localDraft(JSON.stringify(data));return}
   try{localStorage.removeItem(key)}catch{}
  }
  function current(){snapshotActiveNote();return JSON.stringify(data)}
@@ -48,7 +47,7 @@
   }
   return !stopped&&!conflict&&JSON.stringify(data)===base;
  }
- function stash(){if(!ready||stopped||window.EN_LOAD_FAILED)return;const raw=current();if(raw!==base||busy)localDraft(raw)}
+ function stash(){if(!ready||stopped||window.EN_LOAD_FAILED)return;const raw=current();if(raw!==base||busy||window.EN_PENDING_LOGS?.().length)localDraft(raw)}
  async function flush(){
   clearTimeout(saveTimer);
   snapshotActiveNote();
@@ -73,10 +72,10 @@
   }catch{connected=false;status('서버 연결 끊김'+(pending()?(localOK?' · 임시 보존':' · 복구 파일 저장 필요'):''))}
  }
  function recoveryFile(snapshot){
-  const payload={format:'mathnote-v1',...snapshot.state,engineeringNoteRecovery:{version:1,revision:snapshot.revision,time:snapshot.time}};
+  const payload={format:'mathnote-v1',...snapshot.state,engineeringNoteRecovery:{version:1,revision:snapshot.revision,time:snapshot.time,pendingLogs:snapshot.pendingLogs||[]}};
   download('EngineeringNote-recovery-'+new Date(snapshot.time).toISOString().replace(/[:.]/g,'-')+'.json',JSON.stringify(payload,null,2),'application/json');
  }
- function emergency(){const raw=current();recoveryFile({state:JSON.parse(raw),revision:window.EN_REVISION,time:Date.now()})}
+ function emergency(){const raw=current();recoveryFile({state:JSON.parse(raw),revision:window.EN_REVISION,time:Date.now(),pendingLogs:window.EN_PENDING_LOGS?.()||[]})}
  function drafts(){
   const found=[];
   try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k?.startsWith(prefix))continue;try{const d=JSON.parse(localStorage.getItem(k));if(d?.version===1&&Array.isArray(d.state?.docs))found.push({k,...d})}catch{}}}catch{}
@@ -114,5 +113,5 @@
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')stash();else health()});
   window.addEventListener('beforeunload',e=>{stash();if(pending()||busy){e.preventDefault();e.returnValue=''}});
  }
- window.EN_SAVE={request,flush,start,stash,emergency,stop(){stopped=true},health};
+ window.EN_SAVE={request,flush,start,stash,emergency,logsChanged(){if(!ready||stopped)return;if(window.EN_PENDING_LOGS?.().length||pending()||busy)stash();else clearDraft()},stop(){stopped=true},health};
 })();

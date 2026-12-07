@@ -107,3 +107,25 @@ F2 연타, 동일 참조 복붙, 마지막 참조 삭제/undo/redo 확인.
 기존 기능의 전체 회귀 테스트는 아직 하지 못했습니다. 테스트용 Sample_Lecture.pdf 포함.
 
 v0.1의 전체 기능은 README_v0.1_ko.txt 참조(구 포트 8765 설명은 8764로 읽으세요).
+
+크롬북 Linux에서 선택적 자동 시작: 실제 프로젝트/데이터 경로 및 Tailscale 설정에 맞춰 아래 내용을 ~/.config/systemd/user/engineeringnote.service 에 저장하세요. 사용자 systemd가 지원되는 환경에서만 사용하세요. 기존 수동 서버를 먼저 종료합니다.
+
+[Unit]
+Description=EngineeringNote server
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/MyEngineeringNote
+ExecStart=%h/MyEngineeringNote/.venv/bin/python %h/MyEngineeringNote/server.py --host 127.0.0.1 --port 8764 --no-browser
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+
+systemctl --user daemon-reload
+systemctl --user enable --now engineeringnote.service
+systemctl --user status engineeringnote.service
+journalctl --user -u engineeringnote.service -f
+
+Tailscale Serve를 쓰면 ExecStart에 실제 --public-origin 옵션을 추가하고 daemon-reload 및 restart 하세요. 크롬북 Linux 컨테이너 자체가 종료/절전되면 서버도 정지할 수 있습니다. 이 문서의 설정은 자동 적용되지 않습니다.

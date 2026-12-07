@@ -81,4 +81,28 @@ class RemoteServerTest(unittest.TestCase):
         self.assertEqual(self.request('POST','/login',urlencode({'token':self.token}),{'Origin':'https://evil.invalid'})[0],401)
         self.assertEqual(self.request('POST','/logout',headers=headers)[0],303)
 
+    def test_idempotent_state_retry_and_automatic_backup(self):
+        h=self.login(); h.update({'Content-Type':'application/json','X-State-Revision':'empty'})
+        raw=json.dumps({'docs':[{'id':'a','html':'first'}]})
+        self.assertEqual(self.request('POST','/state',raw,h)[0],200)
+        self.assertEqual(self.request('POST','/state',raw,h)[0],200)
+        target=server.automatic_backup()
+        self.assertTrue(target.is_file())
+        self.assertEqual(server.automatic_backup(),target)
+        import zipfile
+        with zipfile.ZipFile(target) as z:
+            self.assertEqual(z.namelist(),['notes.json'])
+            self.assertEqual(z.read('notes.json').decode(),raw)
+        result=json.loads(self.request('GET','/health',headers={**h,'X-Client-ID':'test-tab'})[2])
+        self.assertGreaterEqual(result['active_tabs'],1)
+        self.assertTrue(result['last_backup'])
+
+    def test_log_retry_is_idempotent(self):
+        h=self.login(); h['Content-Type']='application/json'
+        with patch.object(server,'LOG_IDS',{}):
+            raw=json.dumps({'session':'retry','events':[{'id':'row1','note_id':'a'}]})
+            self.assertEqual(self.request('POST','/log',raw,h)[0],200)
+            self.assertEqual(self.request('POST','/log',raw,h)[0],200)
+            self.assertEqual(len((self.data/'logs'/'retry.jsonl').read_text().splitlines()),1)
+
 if __name__=='__main__': unittest.main()
