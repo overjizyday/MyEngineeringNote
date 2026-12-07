@@ -35,7 +35,7 @@
    if(raw===base){clearDraft();continue}
    localDraft(raw);saveGeneration++;status('서버 저장 중…');
    try{
-    const r=await fetch('/state',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':'application/json'},body:raw,signal:AbortSignal.timeout(30000)});
+    const r=await fetch('/state',{method:'POST',headers:{'Authorization':'Bearer '+window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':'application/json'},body:raw,signal:AbortSignal.timeout(30000)});
     if(r.status===409){conflict=true;markFailure('다른 기기에서 변경됨');return false}
     if(!r.ok)throw Error('저장 실패 '+r.status);
     const result=await r.json();
@@ -59,7 +59,7 @@
   if(!ready||stopped||window.EN_LOAD_FAILED)return;
   const generation=saveGeneration;
   try{
-   const r=await fetch('/health',{headers:{'X-Client-ID':client},cache:'no-store',signal:AbortSignal.timeout(8000)});
+   const r=await fetch('/health',{headers:{'Authorization':'Bearer '+window.EN_TOKEN,'X-Client-ID':client},cache:'no-store',signal:AbortSignal.timeout(8000)});
    if(!r.ok)throw Error('연결 오류');
    const info=await r.json();connected=true;lastPeers=info.active_tabs;lastBackup=info.last_backup||'';
    if(generation!==saveGeneration)return;

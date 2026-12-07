@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, hashlib, hmac, io, ipaddress, json, os, re, secrets, sys, tempfile, threading, time, webbrowser, zipfile
+import argparse, hashlib, hmac, io, json, os, re, secrets, sys, tempfile, threading, time, webbrowser, zipfile
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from html.parser import HTMLParser
@@ -8,7 +8,7 @@ from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
 
 ROOT=Path(__file__).resolve().parent
-parser=argparse.ArgumentParser(); parser.add_argument('--host',default='127.0.0.1'); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--open-browser',action='store_true'); parser.add_argument('--public-origin',action='append',default=[]); args=parser.parse_args()
+parser=argparse.ArgumentParser(); parser.add_argument('--host',default='127.0.0.1'); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--open-browser',action='store_true'); parser.add_argument('--public-origin',action='append',default=[],help=argparse.SUPPRESS); args=parser.parse_args()
 DATA=args.data.resolve(); DATA.mkdir(parents=True,exist_ok=True,mode=0o700)
 for folder in ('pdf','captures','logs'): (DATA/folder).mkdir(exist_ok=True)
 LOCK=threading.RLock(); PDF_LOCK=threading.RLock(); HEX=re.compile(r'^[a-f0-9]{64}$'); ID=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
@@ -34,44 +34,22 @@ def valid_session(value):
     if not re.fullmatch(r'[a-f0-9]{64}\.[a-f0-9]{64}',value): return False
     nonce,mac=value.split('.')
     return hmac.compare_digest(mac,signature('session:'+nonce))
-def csrf_token(session):
-    return signature('csrf:'+session)
 def revision():
     path=DATA/'notes.json'
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else 'empty'
 
-def public_origin(value):
-    u=urlparse(value)
-    if u.scheme not in ('http','https') or not u.hostname or u.username or u.password or u.path not in ('','/') or u.query or u.fragment:
-        raise argparse.ArgumentTypeError('Use an origin such as https://device.example.ts.net:8443')
-    try: port=u.port
-    except ValueError as e: raise argparse.ArgumentTypeError(str(e))
-    authority=u.hostname.lower()
-    if ':' in authority: authority='['+authority+']'
-    if port and port!=(443 if u.scheme=='https' else 80): authority+=':'+str(port)
-    return u.scheme+'://'+authority
-
-args.public_origin=[public_origin(v) for v in args.public_origin]
-
-def origins():
-    local={f'http://127.0.0.1:{args.port}',f'http://localhost:{args.port}'}
-    if args.host not in ('127.0.0.1','localhost','0.0.0.0'):
-        local.add(f'http://{args.host}:{args.port}')
-    return local|set(args.public_origin)
-
-def trusted_origin(value):
-    if value in origins(): return True
-    # Direct access on a Tailscale IPv4 address when binding all interfaces.
-    if args.host=='0.0.0.0':
-        try:
-            u=urlparse(value)
-            return (u.scheme=='http' and u.port==args.port and not u.username and not u.password
-                    and not u.path and not u.query and not u.fragment
-                    and ipaddress.ip_address(u.hostname) in ipaddress.ip_network('100.64.0.0/10'))
-        except (ValueError,TypeError): pass
-    return False
-
-LOGIN_HTML='''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EngineeringNote 로그인</title><style>body{font:16px system-ui;max-width:420px;margin:12vh auto;padding:20px}form{display:grid;gap:12px}input,button{font:inherit;padding:12px}small{color:#666}</style><h1>EngineeringNote</h1><p>서버의 token.txt 인증 키를 입력하세요.</p><form method="post" action="/login"><input type="password" name="token" aria-label="인증 키" required minlength="64" maxlength="64" autocomplete="current-password"><button type="submit">접속</button></form><small>개인 기기에서만 접속하세요. 인증 키를 공유하지 마세요.</small></html>'''
+LOGIN_HTML='''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EngineeringNote 로그인</title><style>body{font:16px system-ui;max-width:420px;margin:12vh auto;padding:20px}form{display:grid;gap:12px}input,button{font:inherit;padding:12px}small{color:#666}</style><h1>EngineeringNote</h1><p>서버의 token.txt 인증 키를 입력하세요.</p><form id="login" autocomplete="off"><input id="token" type="password" aria-label="인증 키" required minlength="64" maxlength="64" autocomplete="off"><button type="submit">접속</button></form><p id="error" role="alert"></p><small>개인 기기에서만 접속하세요. 인증 키는 이 브라우저에 저장됩니다. 공용 기기에서는 인증을 해제하세요.</small><script>
+const key='EngineeringNote-bearer-v1';
+document.getElementById('login').onsubmit=async e=>{
+ e.preventDefault();const input=document.getElementById('token'),error=document.getElementById('error'),token=input.value.trim(),button=e.target.querySelector('button');button.disabled=true;error.textContent='';
+ try{
+  const response=await fetch('/login',{method:'POST',headers:{Authorization:'Bearer '+token},cache:'no-store',credentials:'same-origin'});
+  if(!response.ok)throw Error(response.status===401?'인증 키가 올바르지 않습니다.':'서버 연결 실패');
+  try{localStorage.setItem(key,token)}catch{throw Error('브라우저 저장소가 차단되어 있습니다. 개인 브라우저에서 저장소를 허용하세요.')}
+  input.value='';location.replace('/');
+ }catch(err){error.textContent=err.message;button.disabled=false}
+};
+</script></html>'''
 class AuthError(Exception): pass
 class ConflictError(Exception): pass
 MAX_UPLOAD=350*1024*1024
@@ -239,10 +217,6 @@ class Handler(BaseHTTPRequestHandler):
     def send(self,raw,kind='application/json',code=200):
         if isinstance(raw,(dict,list)) or raw is None: raw=json.dumps(raw,ensure_ascii=False).encode('utf-8')
         self.send_response(code); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('X-Frame-Options','DENY'); self.end_headers(); self.wfile.write(raw)
-    def host_guard(self):
-        host=self.headers.get('Host','').lower()
-        if not any(urlparse(o).netloc==host for o in origins()) and not trusted_origin('http://'+host):
-            raise AuthError('허용되지 않은 서버 주소')
     def session(self):
         try:
             cookies=SimpleCookie(); cookies.load(self.headers.get('Cookie',''))
@@ -251,46 +225,25 @@ class Handler(BaseHTTPRequestHandler):
         except CookieError: return ''
     def bearer(self):
         return hmac.compare_digest(self.headers.get('Authorization','').encode(),('Bearer '+TOKEN).encode())
-    def origin_guard(self):
-        origin=self.headers.get('Origin')
-        if origin:
-            if not trusted_origin(origin): raise AuthError('허용되지 않은 요청 출처')
-            # A configured reverse proxy may preserve the external Host or replace it with localhost.
-            if urlparse(origin).netloc!=self.headers.get('Host','').lower() and not (
-                origin in args.public_origin and ipaddress.ip_address(self.client_address[0]).is_loopback):
-                raise AuthError('요청 출처가 서버 주소와 일치하지 않습니다.')
-        elif self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none'):
-            raise AuthError('다른 사이트 요청은 허용되지 않습니다.')
-    def guard(self,write=False):
-        self.host_guard()
+    def guard(self,media=False):
         if self.bearer(): return
-        session=self.session()
-        if not session: raise AuthError('인증이 필요합니다.')
-        if write:
-            self.origin_guard()
-            if not hmac.compare_digest(self.headers.get('X-Local-Token','').encode(),csrf_token(session).encode()):
-                raise AuthError('잘못된 요청 토큰')
+        # Native image loads and direct downloads cannot attach Authorization.
+        # Only these read-only endpoints may use the HttpOnly media cookie.
+        if media and self.session() and self.headers.get('Sec-Fetch-Site') not in ('cross-site',): return
+        raise AuthError('인증이 필요합니다.')
     def check_revision(self):
         if self.headers.get('X-State-Revision')!=revision():
             raise ConflictError('다른 기기에서 노트가 변경되었습니다. 현재 필기를 복사해 보관한 후 새로고침하세요.')
-    def redirect_session(self,value,clear=False):
-        self.send_response(303); self.send_header('Location','/')
+    def set_session(self,value,clear=False):
         cookie=f'{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict'
         if clear: cookie+='; Max-Age=0'
         if self.headers.get('Origin','').startswith('https://'): cookie+='; Secure'
-        self.send_header('Set-Cookie',cookie); self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Length','0'); self.end_headers()
+        self.send_response(200); self.send_header('Set-Cookie',cookie)
+        self.send_header('Cache-Control','no-store'); self.send_header('Content-Length','0'); self.end_headers()
     def login(self):
-        self.host_guard(); self.origin_guard()
-        if not self.headers.get('Origin'): raise AuthError('브라우저 로그인 페이지를 사용하세요.')
-        n=int(self.headers.get('Content-Length','0'))
-        if not 0<n<=1024: raise AuthError('잘못된 로그인 요청')
-        token=parse_qs(self.rfile.read(n).decode('utf-8')).get('token',[''])[0]
-        if not hmac.compare_digest(token.encode(),TOKEN.encode()):
-            time.sleep(.5)
-            self.send(LOGIN_HTML.replace('<form','<p role="alert">인증 키가 올바르지 않습니다.</p><form').encode(),'text/html; charset=utf-8',401)
-            return
-        self.redirect_session(new_session())
+        if not self.bearer():
+            time.sleep(.5); raise AuthError('인증 키가 올바르지 않습니다.')
+        self.set_session(new_session())
     def body(self):
         n=int(self.headers.get('Content-Length','0')); assert 0<=n<=MAX_UPLOAD,'파일 크기 제한 초과'; return self.rfile.read(n)
     def obj(self): return json.loads(self.body())
@@ -299,14 +252,15 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
         try:
-            self.host_guard(); u=urlparse(self.path); path=u.path; q=parse_qs(u.query); get=lambda k,default=None:q.get(k,[default])[0]
-            if path=='/' and not self.session():
+            u=urlparse(self.path); path=u.path; q=parse_qs(u.query); get=lambda k,default=None:q.get(k,[default])[0]
+            if path=='/login' or (path=='/' and not self.session()):
                 self.send(LOGIN_HTML.encode(),'text/html; charset=utf-8'); return
-            self.guard()
             if path=='/':
-                html=(ROOT/'app.html').read_text(encoding='utf-8').replace('__LOCAL_TOKEN__',csrf_token(self.session())); self.send(html.encode(),'text/html; charset=utf-8')
-            elif path in ('/app-extra.js','/app-state.js'): self.send((ROOT/path[1:]).read_bytes(),'text/javascript; charset=utf-8')
-            elif path=='/health': self.send(health(self.headers.get('X-Client-ID','')))
+                self.send((ROOT/'app.html').read_bytes(),'text/html; charset=utf-8'); return
+            if path in ('/app-extra.js','/app-state.js'):
+                self.send((ROOT/path[1:]).read_bytes(),'text/javascript; charset=utf-8'); return
+            self.guard(media=path in ('/capture','/render','/original','/logs'))
+            if path=='/health': self.send(health(self.headers.get('X-Client-ID','')))
             elif path=='/state':
                 with LOCK: self.send({'state':state(),'revision':revision()})
             elif path=='/capture': self.send((DATA/'captures'/(ident(get('id'),HEX)+'.png')).read_bytes(),'image/png')
@@ -339,8 +293,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path=urlparse(self.path).path
             if path=='/login': self.login(); return
-            self.guard(True)
-            if path=='/logout': self.redirect_session('',clear=True); return
+            self.guard()
+            if path=='/logout': self.set_session('',clear=True); return
             if path=='/state':
                 raw=self.body(); d=json.loads(raw); assert isinstance(d.get('docs'),list),'노트 형식 오류'
                 with LOCK:
@@ -443,7 +397,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     server=ThreadingHTTPServer((args.host,args.port),Handler); url=f'http://{args.host}:{args.port}/'; print(f'EngineeringNote v0.3.6 | {url}\nData: {DATA}\nToken file: {DATA / "token.txt"}\nKeep this window open. Ctrl+C to stop.',flush=True)
-    if args.public_origin: print('Public origins: '+', '.join(args.public_origin),flush=True)
     if args.host=='0.0.0.0': print('Warning: use only a trusted private network; never expose HTTP to the Internet.',flush=True)
     if args.open_browser and not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(f'http://127.0.0.1:{args.port}/')).start()
     stop=threading.Event()
