@@ -75,6 +75,44 @@ LOGIN_HTML='''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="v
 class AuthError(Exception): pass
 class ConflictError(Exception): pass
 MAX_UPLOAD=350*1024*1024
+ACTIVE_TABS={}
+BACKUP_KEEP=7
+BACKUP_INTERVAL=24*60*60
+
+def write_full_zip(z):
+    for p in [DATA/'notes.json',*DATA.glob('pdf/*.pdf'),*DATA.glob('captures/*.png'),*DATA.glob('logs/*.jsonl')]:
+        if p.is_file():
+            method=zipfile.ZIP_STORED if p.suffix in ('.pdf','.png') else zipfile.ZIP_DEFLATED
+            z.write(p,p.relative_to(DATA).as_posix(),compress_type=method,compresslevel=3)
+
+def automatic_backup(force=False):
+    directory=DATA/'auto-backups'
+    with LOCK:
+        if not (DATA/'notes.json').is_file(): return None
+        directory.mkdir(exist_ok=True,mode=0o700)
+        existing=sorted(directory.glob('backup-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
+        if not force and existing and time.time()-existing[0].stat().st_mtime<BACKUP_INTERVAL: return existing[0]
+        fd,tmp=tempfile.mkstemp(dir=directory,suffix='.tmp')
+        try:
+            with os.fdopen(fd,'wb') as f:
+                with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z: write_full_zip(z)
+                f.flush(); os.fsync(f.fileno())
+            target=directory/('backup-'+time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)+'.zip')
+            os.replace(tmp,target)
+            for old in existing[BACKUP_KEEP-1:]: old.unlink()
+            return target
+        finally:
+            if os.path.exists(tmp): os.unlink(tmp)
+
+def health(client):
+    with LOCK:
+        t=time.monotonic()
+        for key,seen in list(ACTIVE_TABS.items()):
+            if t-seen>45: del ACTIVE_TABS[key]
+        if ID.fullmatch(client): ACTIVE_TABS[client]=t
+        backups=list((DATA/'auto-backups').glob('backup-*.zip'))
+        last=max((p.stat().st_mtime for p in backups),default=0)
+        return {'revision':revision(),'active_tabs':len(ACTIVE_TABS),'last_backup':time.strftime('%Y-%m-%d %H:%M',time.localtime(last)) if last else None}
 
 def atomic(path,raw):
     fd,tmp=tempfile.mkstemp(dir=path.parent)
@@ -266,7 +304,8 @@ class Handler(BaseHTTPRequestHandler):
             self.guard()
             if path=='/':
                 html=(ROOT/'app.html').read_text(encoding='utf-8').replace('__LOCAL_TOKEN__',csrf_token(self.session())); self.send(html.encode(),'text/html; charset=utf-8')
-            elif path=='/app-extra.js': self.send((ROOT/'app-extra.js').read_bytes(),'text/javascript; charset=utf-8')
+            elif path in ('/app-extra.js','/app-state.js'): self.send((ROOT/path[1:]).read_bytes(),'text/javascript; charset=utf-8')
+            elif path=='/health': self.send(health(self.headers.get('X-Client-ID','')))
             elif path=='/state':
                 with LOCK: self.send({'state':state(),'revision':revision()})
             elif path=='/capture': self.send((DATA/'captures'/(ident(get('id'),HEX)+'.png')).read_bytes(),'image/png')
@@ -289,15 +328,10 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         scale=min(4,max(.3,float(get('scale','1.5')))); scale=min(scale,4000/max(p.rect.width,p.rect.height)); self.send(p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes('png'),'image/png')
             elif path=='/backup':
-                with LOCK:
-                    with tempfile.TemporaryFile() as f:
-                        with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z:
-                            for p in [DATA/'notes.json',*DATA.glob('pdf/*.pdf'),*DATA.glob('captures/*.png'),*DATA.glob('logs/*.jsonl')]:
-                                if p.is_file():
-                                    method=zipfile.ZIP_STORED if p.suffix in ('.pdf','.png') else zipfile.ZIP_DEFLATED
-                                    z.write(p,p.relative_to(DATA).as_posix(),compress_type=method,compresslevel=3)
-                        size=f.tell(); f.seek(0); self.send_response(200); self.send_header('Content-Type','application/zip'); self.send_header('Content-Disposition','attachment; filename="EngineeringNote-backup.zip"'); self.send_header('Content-Length',str(size)); self.end_headers()
-                        while chunk:=f.read(1024*1024): self.wfile.write(chunk)
+                with tempfile.TemporaryFile() as f:
+                    with LOCK,zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z: write_full_zip(z)
+                    size=f.tell(); f.seek(0); self.send_response(200); self.send_header('Content-Type','application/zip'); self.send_header('Content-Disposition','attachment; filename="EngineeringNote-backup.zip"'); self.send_header('Content-Length',str(size)); self.send_header('Cache-Control','no-store'); self.end_headers()
+                    while chunk:=f.read(1024*1024): self.wfile.write(chunk)
             else: self.send({'error':'not found'},code=404)
         except Exception as e: self.fail(e)
     def do_POST(self):
@@ -309,7 +343,10 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/state':
                 raw=self.body(); d=json.loads(raw); assert isinstance(d.get('docs'),list),'노트 형식 오류'
                 with LOCK:
-                    self.check_revision(); atomic(DATA/'notes.json',raw); self.send({'ok':True,'revision':revision()})
+                    if hashlib.sha256(raw).hexdigest()!=revision():
+                        self.check_revision(); atomic(DATA/'notes.json',raw)
+                    result={'ok':True,'revision':revision()}
+                self.send(result)
             elif path=='/upload':
                 raw=self.body(); key=hashlib.sha256(raw).hexdigest(); target=pdfpath(key)
                 with PDF_LOCK:
@@ -374,6 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                     for name in names:
                         if name=='notes.json': continue
                         if not re.fullmatch(r'(pdf/[a-f0-9]{64}\.pdf|captures/[a-f0-9]{64}\.png|logs/[A-Za-z0-9_-]{1,100}\.jsonl)',name): raise ValueError('지원하지 않는 백업 경로')
+                    automatic_backup(force=True)
                     for name in names:
                         if name!='notes.json': atomic(DATA/name,z.read(name))
                     atomic(DATA/'notes.json',z.read('notes.json'))
@@ -386,6 +424,13 @@ if __name__=='__main__':
     if args.public_origin: print('Public origins: '+', '.join(args.public_origin),flush=True)
     if args.host=='0.0.0.0': print('Warning: use only a trusted private network; never expose HTTP to the Internet.',flush=True)
     if args.open_browser and not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(f'http://127.0.0.1:{args.port}/')).start()
+    stop=threading.Event()
+    def backup_worker():
+        while not stop.is_set():
+            try: automatic_backup()
+            except Exception as e: print('Automatic backup failed:',e,flush=True)
+            stop.wait(300)
+    threading.Thread(target=backup_worker,daemon=True).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
-    finally: server.server_close()
+    finally: stop.set(); server.server_close()

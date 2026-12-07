@@ -129,10 +129,10 @@ function allCommands(){return [...commands,...userCommands]}
 function byName(n){return allCommands().find(c=>c.name===n)||allCommands().find(c=>c.aliases?.includes(n))}
 function toast(msg){$('toast').textContent=msg;$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',2500)}
 let storageWarning=false,exportStateSaving=false,pendingStateSave=false;
-function store(){if(window.EN_LOAD_FAILED)return;if(exportStateSaving){pendingStateSave=true;return}try{const xhr=new XMLHttpRequest();xhr.open('POST','/state',false);xhr.setRequestHeader('X-Local-Token',window.EN_TOKEN);xhr.setRequestHeader('X-State-Revision',window.EN_REVISION);xhr.setRequestHeader('Content-Type','application/json');xhr.send(JSON.stringify(data));if(xhr.status!==200){if(xhr.status===409)throw Error('conflict');throw Error('disk')}window.EN_REVISION=JSON.parse(xhr.responseText).revision;$('saveStatus').textContent='✓ 디스크 저장됨';storageWarning=false}catch(e){$('saveStatus').textContent=e.message==='conflict'?'다른 기기에서 변경됨 · 저장 중지':'저장 실패 · 백업 필요';if(!storageWarning){storageWarning=true;toast(e.message==='conflict'?'다른 기기에서 변경되었습니다. 필기를 복사해 보관한 후 새로고침하세요.':'디스크 저장 실패. 서버 연결을 확인하고 다시 저장하세요.')}}}
-function snapshotActiveNote(){active.html=cleanEditorHTML();active.title=$('docTitle').value;active.updated=Date.now();data.active=active.id}
-function persist(){snapshotActiveNote();store()}
-function scheduleSave(){clearTimeout(saveTimer);$('saveStatus').textContent='저장 중…';saveTimer=setTimeout(persist,250);$('stats').textContent=clean(editor.innerText).length.toLocaleString()+' 글자'}
+function store(){return window.EN_SAVE?window.EN_SAVE.request():Promise.resolve(false)}
+function snapshotActiveNote(){const html=cleanEditorHTML(),title=$('docTitle').value;if(active.html!==html||active.title!==title){active.html=html;active.title=title;active.updated=Date.now()}data.active=active.id}
+function persist(){snapshotActiveNote();return store()}
+function scheduleSave(){clearTimeout(saveTimer);saveTimer=setTimeout(persist,250);$('stats').textContent=clean(editor.innerText).length.toLocaleString()+' 글자'}
 function noteFolders(){if(!Array.isArray(data.folders))data.folders=[];const seen=new Set();data.folders=data.folders.filter(f=>f&&typeof f.id==='string'&&f.id&&typeof f.name==='string'&&!seen.has(f.id)&&seen.add(f.id));return data.folders}
 function folderOf(d){return noteFolders().some(f=>f.id===d.folderId)?d.folderId:''}
 function folderDialog(title,build){let dlg=$('enFolderDialog');if(!dlg){dlg=el('dialog');dlg.id='enFolderDialog';document.body.append(dlg)}dlg.replaceChildren(el('h2','',title));const form=el('form','en-folder-form');dlg.append(form);build(form,dlg);dlg.showModal();return dlg}
@@ -275,7 +275,7 @@ function autoScript(s,ch){
  const rr=document.createRange();rr.setStart(n,off-m[0].length);rr.setEnd(n,off);const w=buildScript(kind,m[1],'','');if(isNamedOperator(m[1]))directSlots(w)[0].dataset.style='operatorname';insertNode(w,rr,false);focusSlot(directSlots(w)[1]);change(true);return true;
 }
 editor.addEventListener('keydown',e=>{if(e.isComposing||composing||e.keyCode===229)return;const ctrl=e.ctrlKey||e.metaKey;
- if(ctrl&&e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey?1:-1);return}if(ctrl&&e.key.toLowerCase()==='y'){e.preventDefault();undo(1);return}if(ctrl&&e.key.toLowerCase()==='k'){e.preventDefault();openSlash();return}if(ctrl&&e.key.toLowerCase()==='s'){e.preventDefault();persist();toast('저장했습니다.');return}
+ if(ctrl&&e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey?1:-1);return}if(ctrl&&e.key.toLowerCase()==='y'){e.preventDefault();undo(1);return}if(ctrl&&e.key.toLowerCase()==='k'){e.preventDefault();openSlash();return}if(ctrl&&e.key.toLowerCase()==='s'){e.preventDefault();persist().then(ok=>toast(ok?'서버 저장 완료':'서버 미저장 · 복구 메뉴를 확인하세요.'));return}
  if(menu){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(menuItems.length){menuIndex=(menuIndex+(e.key==='ArrowDown'?1:-1)+menuItems.length)%menuItems.length;renderMenu()}return}if((e.key==='Tab'||e.key==='Enter')&&menuItems.length&&!e.shiftKey){e.preventDefault();choose(menuItems[menuIndex]);return}if(e.key==='Escape'){e.preventDefault();dismiss();return}if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))dismiss()}
  const s=slotAtSelection();if(!ctrl&&!e.altKey&&(e.key==='Backspace'||e.key==='Delete')&&deleteAtom(e.key==='Backspace'?-1:1)){e.preventDefault();return}
  // v02Key commits script shorthand before slot navigation.
@@ -850,4 +850,4 @@ Object.assign(enFormatSpecs,{fraction:['선택 식 분수','Ctrl+Alt+F','⅟'],b
 for(const k of ['fraction','brace']){const b=el('button','',enFormatSpecs[k][2]);b.type='button';b.dataset.formatKind=k;b.onmousedown=e=>e.preventDefault();b.onclick=()=>en03Wrap(k==='fraction'?'frac':'brace');enFloat.querySelector('.en-float-row').append(b)}enUpdateFormatTips();
 $('menuCount').textContent=commands.length+'개';
 
-</script><script src="/app-extra.js"></script></body></html>
+</script><script src="/app-state.js"></script><script src="/app-extra.js"></script></body></html>
