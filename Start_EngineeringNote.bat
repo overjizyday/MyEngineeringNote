@@ -20,10 +20,14 @@ if not errorlevel 1 goto run
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto fail
 :run
- echo Starting EngineeringNote v0.3.6. Keep this window open.
+if /i "%~1"=="cloud" goto cloud
+ echo Starting EngineeringNote v0.4.3. Keep this window open.
 ".venv\Scripts\python.exe" server.py --open-browser
 if errorlevel 1 goto fail
 exit /b 0
+:cloud
+".venv\Scripts\python.exe" migrate_local_data.py --open
+exit /b %errorlevel%
 :no_python
  echo Python 3.10 or later is required. Install Python from https://www.python.org/downloads/windows/ then run this file again.
  pause

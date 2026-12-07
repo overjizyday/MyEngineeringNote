@@ -23,3 +23,7 @@ jobs:
       - run: node --check app-state.js
       - run: python tests/check_inline_js.py
       - run: node --test tests/test_save_queue.js
+
+      - run: python -m unittest -v test_cloud
+      - run: node --check cloud.js && node --check cloud-app-extra.js && node --check cloud-login.js && node --check cloud-sw.js
+      - run: bash -n chromebook_server.sh phone_server.sh install_phone.sh update_server.sh
