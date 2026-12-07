@@ -7,6 +7,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
 
+# Direct Linux/Chromebook entry point; importing this module and Windows local mode remain compatible.
+if __name__=='__main__':
+    if '--local' in sys.argv:
+        sys.argv.remove('--local')
+    elif '--cloud' in sys.argv or os.name!='nt':
+        if '--cloud' in sys.argv: sys.argv.remove('--cloud')
+        from cloud_launch import main as launch_cloud
+        raise SystemExit(launch_cloud(sys.argv[1:]))
+
 ROOT=Path(__file__).resolve().parent
 parser=argparse.ArgumentParser(); parser.add_argument('--host',default='127.0.0.1'); parser.add_argument('--port',type=int,default=8764); parser.add_argument('--data',type=Path,default=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'EngineeringNote-v0.1'); parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--open-browser',action='store_true'); parser.add_argument('--public-origin',action='append',default=[],help=argparse.SUPPRESS); args=parser.parse_args()
 DATA=args.data.resolve(); DATA.mkdir(parents=True,exist_ok=True,mode=0o700)

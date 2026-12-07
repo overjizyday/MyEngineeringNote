@@ -22,7 +22,7 @@ if errorlevel 1 goto fail
 :run
 if /i "%~1"=="cloud" goto cloud
  echo Starting EngineeringNote v0.4.3. Keep this window open.
-".venv\Scripts\python.exe" server.py --open-browser
+".venv\Scripts\python.exe" server.py --local --open-browser
 if errorlevel 1 goto fail
 exit /b 0
 :cloud

@@ -28,6 +28,10 @@ case ${1:---check} in
     *) exit 2 ;;
 esac
 if [[ "$old" == "$stage" ]]; then echo '이미 적용된 버전입니다.'; exit 0; fi
+# Do not stop/replace the database while a foreground Python server owns the lock.
+if [[ -f "$runtime/foreground.pid" ]] && ! flock -n "$runtime/server.lock" true; then
+    echo 'server.py 직접 실행 서버를 Ctrl+C로 종료한 후 업데이트를 적용하세요.' >&2; exit 1
+fi
 manage idle
 state=$(manage data)
 work=$(mktemp -d "$runtime/update.XXXXXXXX")

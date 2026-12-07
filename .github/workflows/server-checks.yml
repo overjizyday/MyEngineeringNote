@@ -30,3 +30,5 @@ jobs:
 
       - run: python -m pip install websocket-client
       - run: CHROME_PATH=$(command -v google-chrome) python -m unittest -v test_cloud_browser.BrowserIntegration
+
+      - run: python -m unittest -v test_cloud_launch
