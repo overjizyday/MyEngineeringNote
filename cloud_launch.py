@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,8 @@ def prepare_config(path, *, host=None, port=None, data=None, discover=True):
     config.setdefault('data_dir','~/EngineeringNote-data')
     config.setdefault('backup_dir',str(Path(config['data_dir']).expanduser()/'backups'))
     config.setdefault('automatic_backup',True)
-    config.setdefault('update_ref','main')
+    if config.get('update_ref') in (None,'dev/v0.4.0'):
+        config['update_ref']='main'
     chosen=int(port if port is not None else config.get('port',DEFAULT_PORT))
     if not 1<=chosen<=65535: raise ValueError('포트는 1~65535 사이여야 합니다.')
     address=ip_literal(host) if host else None
@@ -136,7 +138,11 @@ def main(argv=None):
             if args.backup: command+=['--backup',str(args.backup.expanduser())]
             if args.check: command+=['--check']
             if args.set_password: command+=['--set-password']
-            serve(command)
+            # SIGTERM must unwind the foreground lock just like Ctrl+C.
+            def terminate(signum,frame): raise KeyboardInterrupt
+            previous=signal.signal(signal.SIGTERM,terminate)
+            try: serve(command)
+            finally: signal.signal(signal.SIGTERM,previous)
     except KeyboardInterrupt:
         print('\nEngineeringNote 서버 종료',flush=True)
     except (ValueError,OSError,subprocess.SubprocessError) as err:

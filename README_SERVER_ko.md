@@ -7,7 +7,7 @@ cd ~/MyEngineeringNote
 .venv/bin/python server.py
 ```
 
-Linux에서는 `server.py`가 SQLite 클라우드 서버를 실행합니다. 기존 `~/.config/engineeringnote/config.json`의 데이터/백업 경로와 포트(보통 8763)를 유지합니다. Crostini의 Tailscale TCP Serve는 필요한 경우 현재 IP로 자동 설정하며, 다른 포트의 매핑은 변경하지 않습니다. Ctrl+C로 종료합니다. 인증 키는 실제 데이터 폴더의 `token.txt`입니다. Windows 로컬 모드는 `server.py --local`(Windows 기본값), Linux에서도 예전 JSON 모드는 `--local`로 실행 가능합니다.
+Linux에서는 `server.py`가 SQLite 클라우드 서버를 실행합니다. 기존 `~/.config/engineeringnote/config.json`의 데이터/백업 경로와 포트(보통 8763)를 유지합니다. 업데이트 대상이 이전 `dev/v0.4.0`이면 통합된 `main`으로 전환합니다. Crostini의 Tailscale TCP Serve는 필요한 경우 현재 IP로 자동 설정하며, 다른 포트의 매핑은 변경하지 않습니다. Ctrl+C로 종료합니다. 인증 키는 실제 데이터 폴더의 `token.txt`입니다. Windows 로컬 모드는 `server.py --local`(Windows 기본값), Linux에서도 예전 JSON 모드는 `--local`로 실행 가능합니다.
 
 이전 -v040 백그라운드 서버는 한 번만 `cd ~/MyEngineeringNote-v040 && bash phone_server.sh stop`으로 종료하세요. 새 Python 서버는 기존 감독 프로세스와 동시 실행하지 않습니다. 백업/검사는 직접 실행 서버를 종료한 뒤 `python server.py --backup ~/EngineeringNote-backup.zip`, `python server.py --check`로 실행할 수 있습니다. 기존 감독 및 자동 업데이트/롤백 스크립트는 계속 제공됩니다. 직접 실행 중에는 업데이트 적용을 거부하여 SQLite를 보호합니다. 직접 실행을 선택하면 재시작은 수동이며, 자동 재시작은 기존 감독 방식에서 제공됩니다.
 

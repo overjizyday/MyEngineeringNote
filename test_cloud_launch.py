@@ -19,7 +19,7 @@ class LaunchTest(unittest.TestCase):
             path=Path(tmp)/'config.json'
             data=Path(tmp)/'existing-data'
             original={'bind':'127.0.0.1','origin':'http://100.99.1.2:8763','port':8763,'tailscale_proxy':True,
-                      'data_dir':str(data),'backup_dir':str(data/'backups'),'external_backup_dir':'/external','weekly_keep':4}
+                      'data_dir':str(data),'backup_dir':str(data/'backups'),'external_backup_dir':'/external','weekly_keep':4,'update_ref':'dev/v0.4.0'}
             path.write_text(json.dumps(original))
             with patch('cloud_launch.tailnet_ip',return_value='100.99.1.3'):
                 cfg=prepare_config(path)
@@ -27,6 +27,7 @@ class LaunchTest(unittest.TestCase):
             self.assertEqual(cfg['backup_dir'],str(data/'backups'))
             self.assertEqual(cfg['external_backup_dir'],'/external')
             self.assertEqual(cfg['weekly_keep'],4)
+            self.assertEqual(cfg['update_ref'],'main')
             self.assertEqual(cfg['origin'],'http://100.99.1.3:8763')
             self.assertEqual(cfg['bind'],'127.0.0.1')
             self.assertTrue(cfg['tailscale_proxy'])
@@ -74,5 +75,6 @@ class LaunchTest(unittest.TestCase):
             finally:
                 proc.terminate()
                 proc.communicate(timeout=10)
+                self.assertFalse((root/'runtime'/'foreground.pid').exists())
 
 if __name__=='__main__': unittest.main()
