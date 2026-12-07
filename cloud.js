@@ -479,7 +479,11 @@ async function start(){
  window.EN_INITIAL=modelState(visible());
  if(!window.EN_INITIAL.docs.length){const id=uuid();window.EN_INITIAL.docs.push({id,title:'새 노트',html:'',updated:Date.now()});window.EN_INITIAL.active=id}
  for(const d of window.EN_INITIAL.docs)d.html=initialSafeHTML(d.html);
- window.EN_SYNC={capture,flush,logs,queueDraft,composingInput};
+ window.EN_SYNC={capture,flush,logs,queueDraft,composingInput,exportRevision(id){
+  const item=work.entities['note:'+id];
+  if(!item?.value||work.out.some(op=>op.kind==='note'&&op.id===id)||active.id!==id||!same(normalize('note',active),normalize('note',item.value)))throw Error('현재 노트와 서버 내용이 다릅니다. 동기화 후 다시 내보내세요.');
+  return item.revision;
+ }};
  await addScript('/cloud-core.js');
  await addScript('/app-extra.js');
  const model=visible();

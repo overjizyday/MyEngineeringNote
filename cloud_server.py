@@ -450,9 +450,12 @@ class CloudHandler(legacy.Handler):
                 with tempfile.TemporaryDirectory(dir=legacy.DATA) as temp:
                     target=Path(temp)/'lecture.zip'
                     with legacy.LOCK:
-                        note=next((d for d in store.state()['docs'] if d['id']==note_id),None)
-                        if note is None: raise HTTPError(404,'현재 노트를 찾을 수 없습니다.')
-                        if a.get('note_html')!=note.get('html',''): raise HTTPError(409,'다른 기기에서 노트가 변경되었습니다. 다시 내보내세요.')
+                        with store.connection() as db:
+                            item=store.get(db,'note',note_id)
+                        if not item or item['value'] is None: raise HTTPError(404,'현재 노트를 찾을 수 없습니다.')
+                        note=item['value']
+                        if ('note_revision' in a and a['note_revision']!=item['revision']) or a.get('note_html')!=note.get('html',''):
+                            raise HTTPError(409,'다른 기기에서 노트가 변경되었습니다. 다시 내보내세요.')
                         import zipfile
                         with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=3) as z:
                             legacy.write_lecture_zip(z,note,a['exports'])

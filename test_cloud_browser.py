@@ -116,6 +116,34 @@ class BrowserIntegration(unittest.TestCase):
         self.assertTrue(a.js("localStorage.getItem('EngineeringNote-cloud-bearer-v1')!==null"))
         self.assertEqual(a.js("window.EN_AUTH_HEADERS().Authorization"),'Bearer '+token)
 
+    def test_lecture_export_keyboard_and_download(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        fixture,a,b=self.browser_tabs(tailnet=True)
+        a.js("switchDoc(data.docs.find(d=>d.id==='a'));null")
+        a.text(' export-test-content')
+        a.js("window.EN_SYNC.flush()")
+        a.js("""window.savedExport=null;const originalCreate=URL.createObjectURL;
+            URL.createObjectURL=function(blob){if(blob.type==='application/zip')window.savedExport=blob;return originalCreate.call(URL,blob)};null""")
+        a.call('Input.dispatchKeyEvent',type='keyDown',key='S',code='KeyS',modifiers=10,windowsVirtualKeyCode=83)
+        a.call('Input.dispatchKeyEvent',type='keyUp',key='S',code='KeyS',modifiers=10,windowsVirtualKeyCode=83)
+        wait(lambda:a.js("document.getElementById('enDialog').open && document.getElementById('enDialogTitle').textContent==='필기 내보내기'"))
+        a.js("document.querySelector('#enDialogBody button').click();null")
+        try:
+            wait(lambda:a.js('!!window.savedExport'))
+        except AssertionError as err:
+            raise AssertionError(a.js("[document.getElementById('toast').textContent,document.getElementById('saveStatus').textContent]")) from err
+        raw=a.js("window.savedExport.arrayBuffer().then(buf=>btoa(String.fromCharCode(...new Uint8Array(buf))))")
+        with ZipFile(BytesIO(base64.b64decode(raw))) as archive:
+            self.assertIn('export-test-content',archive.read('note.txt').decode())
+            self.assertNotIn('notes.json',archive.namelist())
+            self.assertIn('note.html',archive.namelist())
+            self.assertIn('note.tex',archive.namelist())
+        a.js("document.getElementById('enExportNoteButton').click();null")
+        wait(lambda:a.js("document.getElementById('enDialog').open"))
+        a.js("document.getElementById('enDialogClose').click();null")
+        self.assertFalse(a.js("document.getElementById('enDialog').open"))
+
     def test_two_tabs_offline_and_conflict(self):
         fixture,a,b=self.browser_tabs()
         a.js("switchDoc(data.docs.find(d=>d.id==='a'));null")

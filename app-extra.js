@@ -340,9 +340,9 @@ async function lectureZipStream(update){
  const doc=active;
  update('현재 노트 및 활동 기록 저장 중…');
  await prepareBackup();
- if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+ if(active.id!==doc.id)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
  const exports={html:await en03HTML(update,true),tex:exportTex(),text:E('docTitle').value+'\n\n'+plainNote()+'\n'};
- if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+ if(active.id!==doc.id)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
  update('강의자료 ZIP 생성 중…');
  const response=await fetch('/export-lecture',{method:'POST',headers:{'Authorization':'Bearer '+window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':'application/json'},body:JSON.stringify({note_id:doc.id,exports})});
  return zipResponseStream(response,update);
@@ -402,37 +402,39 @@ async function en03SaveHTML(force=false){
   if(handle&&await handle.queryPermission({mode:'readwrite'})!=='granted'&&
      await handle.requestPermission({mode:'readwrite'})!=='granted')handle=null;
   if(!handle)handle=await showSaveFilePicker({suggestedName:name,types:[{description:'HTML 문서',accept:{'text/html':['.html']}}]});
-  if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+  if(active.id!==doc.id)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
   await writeExport(format,name,handle);
   await rememberHtmlExport(doc,handle);
  }catch(err){if(err.name!=='AbortError')toast('HTML 저장 실패: '+err.message)}
  finally{en03Saving=false}
 }
-async function exportNote(){
+async function chooseExport(format,doc,name){
  if(en03Saving)return;
- const doc=active,name=safeName(E('docTitle').value);
- if(!window.showSaveFilePicker){
-  const b=dialog('필기 내보내기');
-  for(const format of noteExportFormats)dialogButton(b,format.label+' ('+format.ext+')',()=>{
-   E('enDialog').close();
-   if(active===doc)saveExportDownload(format,name+format.ext);
-  });
-  return;
- }
+ if(active.id!==doc.id){toast('노트가 변경되었습니다. 다시 저장하세요.');return}
+ const filename=name+format.ext;
+ if(!window.isSecureContext||!window.showSaveFilePicker){await saveExportDownload(format,filename);return}
  en03Saving=true;
  try{
-  const handle=await showSaveFilePicker({
-   suggestedName:name,excludeAcceptAllOption:true,
-   types:noteExportFormats.map(f=>({description:f.label,accept:{[f.mime]:[f.ext]}}))
-  });
-  if(active!==doc)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
-  const format=noteExportFormats.find(f=>handle.name.toLowerCase().endsWith(f.ext));
-  if(!format)throw Error('HTML, LaTeX, 텍스트, ZIP 중 하나의 확장자를 선택하세요.');
-  await writeExport(format,handle.name,handle);
-  if(format.ext==='.html')await rememberHtmlExport(doc,handle);
- }catch(err){if(err.name!=='AbortError')toast('내보내기 실패: '+err.message)}
+  let handle;
+  try{handle=await showSaveFilePicker({suggestedName:filename,types:[{description:format.label,accept:{[format.mime]:[format.ext]}}]})}
+  catch(err){if(err.name==='AbortError')return;if(!['SecurityError','NotAllowedError','TypeError','NotSupportedError'].includes(err.name))throw err}
+  if(active.id!==doc.id)throw Error('노트가 변경되었습니다. 다시 저장하세요.');
+  await writeExport(format,handle?.name||filename,handle||null);
+  if(handle&&format.ext==='.html')await rememberHtmlExport(doc,handle);
+ }catch(err){toast('내보내기 실패: '+err.message)}
  finally{en03Saving=false}
 }
+function exportNote(){
+ if(en03Saving){toast('내보내기가 진행 중입니다.');return}
+ const doc=active,name=safeName(E('docTitle').value);
+ const b=dialog('필기 내보내기');
+ for(const format of [lectureZipFormat,...noteExportFormats.filter(f=>f!==lectureZipFormat)])dialogButton(b,format.label+' ('+format.ext+')',()=>{
+   E('enDialog').close();chooseExport(format,doc,name);
+ });
+}
+const enExportNoteButton=el('button','side-action','현재 강의 내보내기 (Ctrl+Shift+S)');
+enExportNoteButton.id='enExportNoteButton';E('enBackup').before(enExportNoteButton);enExportNoteButton.onclick=exportNote;
+E('enDialogClose').onclick=()=>E('enDialog').close();
 const en03ChangeSave=el('button','side-action','HTML 저장 위치 변경');E('enBackup').before(en03ChangeSave);en03ChangeSave.onclick=()=>en03SaveHTML(true);
 // Freehand sketch modal. Insert the exported PNG using the existing image store.
 function croppedDrawing(canvas,ctx){
@@ -463,7 +465,7 @@ if(!Object.hasOwn(data.enKeys||{},'fmt_explain')&&Object.entries(keys).some(([k,
 const keyBtn=el('button','side-action','⌨ PDF · 서식 단축키 설정');E('enBackup').before(keyBtn);keyBtn.onclick=()=>{const b=dialog('PDF · 서식 단축키 설정');b.append(el('p','','키 조합을 입력하세요. Ctrl+U 등 브라우저 단축키는 필기 영역에서만 가로챕니다. OS·브라우저에서 선점하는 조합은 변경할 수 있습니다.'));const draft={...keys};const names={ref:'영역 참조',capture:'영역 캡처',point:'번호 표시',tools:'도구 메뉴',focus:'포커스 전환',prev:'이전 페이지',next:'다음 페이지'};for(const [k,v] of Object.entries(keys)){const row=el('div','tool-row'),inp=el('input');inp.value=v;inp.readOnly=true;inp.onkeydown=e=>{if(e.isComposing||['Control','Shift','Alt','Meta','Tab','Escape'].includes(e.key))return;e.preventDefault();e.stopPropagation();draft[k]=inp.value=chord(e)};row.append(el('span','',names[k]||enFormatSpecs[k.slice(4)]?.[0]),inp);b.append(row)}dialogButton(b,'기본값 복원',()=>{keys={...defaultsKeys};data.enKeys=keys;enUpdateFormatTips(keys);persist();E('enDialog').close()});dialogButton(b,'저장',()=>{const err=keyError(draft);if(err){toast(err);return}keys={...draft};data.enKeys=keys;enUpdateFormatTips(keys);persist();E('enDialog').close()})};
 function repeatRef(){if(!lastRef||lastRef.doc!==active.id)return false;const p=filesOf().find(x=>x.id===lastRef.pdf),a=p?.marks?.find(x=>x.id===lastRef.id);if(!a)return false;const r=restoreRange||currentRange();cancelTool(false);addRefNode(a,p,r,a.quote||'');event('note_reference',{annotation_id:a.id,number:a.num,repeat:true});persist();toast('#'+a.num+' 참조 추가');return true}
 en031FractionChord=e=>chord(e)===keys.fmt_fraction;
-let lastRefKey=0;document.addEventListener('keydown',e=>{if(e.isComposing||composing||e.keyCode===229||document.querySelector('dialog[open]'))return;const k=chord(e);if(k==='Ctrl+Shift+S'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)exportNote();return}const action=Object.keys(keys).find(x=>keys[x]===k);if(e.key==='Escape'&&tool!=='select'){e.preventDefault();e.stopImmediatePropagation();cancelTool();return}if(!action){if(editor.contains(document.activeElement)&&['Ctrl+B','Ctrl+I','Ctrl+U'].includes(k)){e.preventDefault();e.stopImmediatePropagation()}return}if(action.startsWith('fmt_')){const kind=action.slice(4);if(kind==='explain'&&pdfTextSelection()){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)E('enQuoteSelection').onclick();return}if(!editor.contains(document.activeElement))return;const r=selectedRange();if(['fraction','brace','sketch'].includes(kind)){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){if(kind==='sketch')en03Sketch();else en03Wrap(kind==='fraction'?'frac':'brace',keys.fmt_fraction)}return}if((enEng.has(kind)||kind==='explain')&&!r)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){if(kind==='explain')en021AddExplanation(r);else enApplyFormat(kind,r)}return}e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;if(action==='focus'){if(layout!=='split')setLayout('split');else if(editor.contains(document.activeElement)){scroll.tabIndex=0;scroll.focus()}else place(currentRange());return}if(action==='tools'){toolsDialog();return}if(action==='prev'||action==='next'){if(pdf)setPage(pdf.page+(action==='prev'?-1:1));return}if(action==='ref'){const t=performance.now();if(tool==='ref'&&t-lastRefKey<650&&repeatRef()){lastRefKey=0;return}lastRefKey=t}setTool(action)},true);
+let lastRefKey=0;document.addEventListener('keydown',e=>{if(e.isComposing||composing||e.keyCode===229)return;const k=chord(e);if(k==='Ctrl+Shift+S'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&!document.querySelector('dialog[open]'))exportNote();return}if(document.querySelector('dialog[open]'))return;const action=Object.keys(keys).find(x=>keys[x]===k);if(e.key==='Escape'&&tool!=='select'){e.preventDefault();e.stopImmediatePropagation();cancelTool();return}if(!action){if(editor.contains(document.activeElement)&&['Ctrl+B','Ctrl+I','Ctrl+U'].includes(k)){e.preventDefault();e.stopImmediatePropagation()}return}if(action.startsWith('fmt_')){const kind=action.slice(4);if(kind==='explain'&&pdfTextSelection()){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)E('enQuoteSelection').onclick();return}if(!editor.contains(document.activeElement))return;const r=selectedRange();if(['fraction','brace','sketch'].includes(kind)){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){if(kind==='sketch')en03Sketch();else en03Wrap(kind==='fraction'?'frac':'brace',keys.fmt_fraction)}return}if((enEng.has(kind)||kind==='explain')&&!r)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){if(kind==='explain')en021AddExplanation(r);else enApplyFormat(kind,r)}return}e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;if(action==='focus'){if(layout!=='split')setLayout('split');else if(editor.contains(document.activeElement)){scroll.tabIndex=0;scroll.focus()}else place(currentRange());return}if(action==='tools'){toolsDialog();return}if(action==='prev'||action==='next'){if(pdf)setPage(pdf.page+(action==='prev'?-1:1));return}if(action==='ref'){const t=performance.now();if(tool==='ref'&&t-lastRefKey<650&&repeatRef()){lastRefKey=0;return}lastRefKey=t}setTool(action)},true);
 // Extend the original math atom selector to treat PDF markers as atomic in the editor.
 // HTML backups are generated by this application; sanitize restored markup defensively.
 function sanitizeEN(html){const t=document.createElement('template');t.innerHTML=String(html||'');for(const n of [...t.content.querySelectorAll('*')]){if(!['SPAN','DIV','P','BR','B','STRONG','I','EM','U','H1','H2','H3','H4','UL','OL','LI','BLOCKQUOTE','SUP','SUB','FONT','IMG','S','STRIKE','DEL','MARK'].includes(n.tagName)){n.remove();continue}for(const a of [...n.attributes]){if(/^on/i.test(a.name)||['srcdoc','href','formaction','id'].includes(a.name))n.removeAttribute(a.name);else if(a.name==='src'&&(n.tagName!=='IMG'||!/^\/capture\?id=[a-f0-9]{64}$/.test(a.value)))n.removeAttribute(a.name);else if(a.name==='style'&&/url\(|expression\(|@import/i.test(a.value))n.removeAttribute('style')}if(n.tagName==='IMG'&&!n.getAttribute('src'))n.remove()}return t.innerHTML}
