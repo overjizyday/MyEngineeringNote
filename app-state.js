@@ -5,7 +5,7 @@
  const prefix='EngineeringNote-draft-v1:';
  const client=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);
  const key=prefix+client;
- let ready=false, stopped=false, base='', busy=null, conflict=false, connected=true, localOK=true, queued=false, lastPeers=0, lastBackup='';
+ let ready=false, stopped=false, base='', busy=null, conflict=false, connected=true, localOK=true, queued=false, lastPeers=0, lastBackup='', saveGeneration=0;
  function status(message){E('saveStatus').textContent=message;E('saveStatus').title=lastPeers+'개 활성 탭 · '+(lastBackup?'최근 자동 백업 '+lastBackup:'자동 백업 기록 없음');}
  function localDraft(raw){
   try{localStorage.setItem(key,JSON.stringify({version:1,time:Date.now(),revision:window.EN_REVISION,state:JSON.parse(raw),pendingLogs:window.EN_PENDING_LOGS?.()||[]}));localOK=true}
@@ -33,7 +33,7 @@
    queued=false;
    const raw=JSON.stringify(data);
    if(raw===base){clearDraft();continue}
-   localDraft(raw);status('서버 저장 중…');
+   localDraft(raw);saveGeneration++;status('서버 저장 중…');
    try{
     const r=await fetch('/state',{method:'POST',headers:{'X-Local-Token':window.EN_TOKEN,'X-State-Revision':window.EN_REVISION,'Content-Type':'application/json'},body:raw,signal:AbortSignal.timeout(30000)});
     if(r.status===409){conflict=true;markFailure('다른 기기에서 변경됨');return false}
@@ -57,10 +57,12 @@
  }
  async function health(){
   if(!ready||stopped||window.EN_LOAD_FAILED)return;
+  const generation=saveGeneration;
   try{
    const r=await fetch('/health',{headers:{'X-Client-ID':client},cache:'no-store',signal:AbortSignal.timeout(8000)});
    if(!r.ok)throw Error('연결 오류');
    const info=await r.json();connected=true;lastPeers=info.active_tabs;lastBackup=info.last_backup||'';
+   if(generation!==saveGeneration)return;
    if(!busy&&info.revision!==window.EN_REVISION&&pending()){
     // Retry first: the previous request might have succeeded but its response was lost.
     if(!conflict)await request();
