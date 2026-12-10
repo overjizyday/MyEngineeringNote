@@ -30,7 +30,13 @@ _LABELS={
 }
 def event(message):
     with _LOCK:
-        print(f'[{time.strftime("%Y-%m-%d %H:%M:%S")}] {message}',flush=True)
+        try:
+            print(f'[{time.strftime("%Y-%m-%d %H:%M:%S")}] {message}',flush=True)
+        except OSError:
+            # A full/unavailable log filesystem must not abort HTTP responses
+            # or kill a maintenance worker. The original error is tracked by
+            # the caller independently of terminal output.
+            pass
 
 class AccessLogMixin:
     def log_message(self,*args):

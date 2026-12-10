@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from hashlib import sha256
 import json
+import errno
 from pathlib import Path
 import re
 import shutil
@@ -13,6 +14,19 @@ import cloud_legacy as server
 from cloud_store import encode, split_state
 
 ASSET=re.compile(r'pdf/[a-f0-9]{64}\.pdf|captures/[a-f0-9]{64}\.png|logs/[A-Za-z0-9_-]{1,100}\.jsonl')
+
+
+# Leave space for live writes, WAL and filesystem metadata. Each output is
+# staged and checked separately because backup destinations may be different disks.
+BACKUP_RESERVE=512*1024**2
+
+
+def require_space(folder,needed):
+    folder=Path(folder)
+    while not folder.exists():
+        folder=folder.parent
+    if shutil.disk_usage(folder).free < needed+BACKUP_RESERVE:
+        raise OSError(errno.ENOSPC,'백업 공간 부족 (512 MiB 여유 공간 유지)')
 
 
 def file_hash(path):
@@ -35,10 +49,22 @@ def write_archive(target,root,state):
 
 def backup(target,store,root):
     with server.LOCK:
-        write_archive(target,root,store.state())
+        state=store.state()
+        # ZIP_STORED assets dominate size; use uncompressed JSON/log sizes
+        # plus conservative ZIP header overhead rather than guessing ratios.
+        needed=len(encode(state).encode('utf-8'))+1024**2
+        for name,ext in (('pdf','pdf'),('captures','png'),('logs','jsonl')):
+            for asset in (root/name).glob('*.'+ext):
+                if asset.is_file() and not asset.is_symlink() and ASSET.fullmatch(asset.relative_to(root).as_posix()):
+                    needed+=asset.stat().st_size+1024
+        require_space(Path(target).parent,needed)
+        write_archive(target,root,state)
 
 
 def history_snapshot(target,store):
+    with store.connection() as source:
+        size=source.execute('PRAGMA page_size').fetchone()[0]*source.execute('PRAGMA page_count').fetchone()[0]
+    require_space(target.parent,size+16*1024**2)
     with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as temporary:
         path=Path(temporary.name)
     try:
@@ -56,9 +82,13 @@ def history_snapshot(target,store):
         path.replace(target)
     finally:
         path.unlink(missing_ok=True)
+        # These sidecars belong only to the unique staging database.
+        for suffix in ('-journal','-wal','-shm'):
+            Path(str(path)+suffix).unlink(missing_ok=True)
 
 
 def copy_file(source,target):
+    require_space(target.parent,source.stat().st_size)
     with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as stream:
         path=Path(stream.name)
         try:
@@ -72,6 +102,7 @@ def copy_file(source,target):
 
 def verified_backup(destination,write):
     destination.parent.mkdir(parents=True,exist_ok=True)
+    require_space(destination.parent,0)
     with tempfile.NamedTemporaryFile(dir=destination.parent,delete=False) as target:
         tmp=Path(target.name)
     try:
@@ -159,9 +190,12 @@ def maintain_backups(store,root,config):
     if interval<3600:
         raise ValueError('백업 간격의 최솟값은 1시간입니다.')
     history=latest.with_suffix('.sqlite3')
-    if not latest.exists() or not history.exists() or time.time()-latest.stat().st_mtime>=interval:
+    if not latest.exists() or time.time()-latest.stat().st_mtime>=interval:
         with server.LOCK:
             verified_backup(latest,lambda path:backup(path,store,root))
+    # A failed history snapshot must not repeatedly rewrite a good ZIP.
+    if not history.exists() or history.stat().st_mtime_ns<latest.stat().st_mtime_ns:
+        with server.LOCK:
             history_snapshot(history,store)
     periods={
         'daily': (today,config.get('daily_keep',7),lambda i:today-timedelta(days=i)),
@@ -176,6 +210,7 @@ def maintain_backups(store,root,config):
         expected={prefix+'-'+subtract(i).isoformat()+'.zip' for i in range(int(keep))}
         current=folder/(prefix+'-'+period.isoformat()+'.zip')
         if current.name in expected and not current.exists():
+            require_space(current.parent,latest.stat().st_size)
             verified_backup(current,lambda path:shutil.copyfile(latest,path))
         current_db=current.with_suffix('.sqlite3')
         if current.exists() and not current_db.exists():
@@ -183,6 +218,7 @@ def maintain_backups(store,root,config):
         if external and current.exists():
             copy=Path(external).expanduser()/current.name
             if not copy.exists() or file_hash(copy)!=file_hash(current):
+                require_space(copy.parent,current.stat().st_size)
                 verified_backup(copy,lambda path:shutil.copyfile(current,path))
             copy_db=copy.with_suffix('.sqlite3')
             if not copy_db.exists() or file_hash(copy_db)!=file_hash(current_db):

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import sqlite3
 import uuid
+import zlib
 
 from cloud_legacy import ident
 
@@ -16,6 +17,21 @@ def stamp():
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+
+
+def pack_json(raw):
+    """Losslessly compress large JSON strings; old TEXT rows remain readable."""
+    if raw is None or isinstance(raw, bytes):
+        return raw
+    if len(raw)<256:
+        return raw
+    data=raw.encode('utf-8')
+    compressed=zlib.compress(data,3)
+    return compressed if len(compressed)+16<len(data) else raw
+
+
+def unpack_json(raw):
+    return zlib.decompress(raw).decode('utf-8') if isinstance(raw,bytes) else raw
 
 
 def split_state(state):
@@ -51,6 +67,7 @@ class CloudStore:
     def connection(self,write=False):
         db=sqlite3.connect(self.path,timeout=20)
         db.row_factory=sqlite3.Row
+        db.create_function('en_json_text',1,unpack_json,deterministic=True)
         try:
             if write:
                 db.execute('BEGIN IMMEDIATE')
@@ -62,7 +79,7 @@ class CloudStore:
     @staticmethod
     def unpack(row):
         record=dict(row)
-        record['value']=json.loads(record['value']) if record['value'] is not None else None
+        record['value']=json.loads(unpack_json(record['value'])) if record['value'] is not None else None
         return record
 
     def get(self,db,kind,key):
@@ -74,7 +91,7 @@ class CloudStore:
         payload=encode(value) if value is not None else None
         rows=(kind,key,revision,updated,payload)
         db.execute('INSERT INTO entities VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,updated=excluded.updated,value=excluded.value',rows)
-        cursor=db.execute('INSERT INTO changes(kind,id,revision,updated,value,reason) VALUES(?,?,?,?,?,?)',(*rows,reason)).lastrowid
+        cursor=db.execute('INSERT INTO changes(kind,id,revision,updated,value,reason) VALUES(?,?,?,?,?,?)',(kind,key,revision,updated,pack_json(payload),reason)).lastrowid
         return dict(kind=kind,id=key,revision=revision,updated=updated,value=value,seq=cursor)
 
     @staticmethod
@@ -129,7 +146,7 @@ class CloudStore:
             copy_id,copy=self.conflict_copy(kind,value)
             return self.save(db,kind,copy_id,1,copy,'conflict-copy')
         db.execute('INSERT INTO changes(kind,id,revision,updated,value,reason) VALUES(?,?,?,?,?,?)',(
-            kind,key,current['revision'],stamp(),encode(value) if value is not None else None,'conflict-intent'))
+            kind,key,current['revision'],stamp(),pack_json(encode(value)) if value is not None else None,'conflict-intent'))
         return None
 
     def sync(self,client,operations,pending):
@@ -149,9 +166,9 @@ class CloudStore:
                 raw=encode(op)
                 prev=db.execute('SELECT payload,result FROM requests WHERE client=? AND id=?',(client,op_id)).fetchone()
                 if prev:
-                    if prev['payload']!=raw:
+                    if unpack_json(prev['payload'])!=raw:
                         raise ValueError('동일 요청 ID에 서로 다른 데이터')
-                    results.append(json.loads(prev['result']));continue
+                    results.append(json.loads(unpack_json(prev['result'])));continue
                 current=self.get(db,kind,key)
                 revision=current['revision'] if current else 0
                 copy=None
@@ -164,7 +181,7 @@ class CloudStore:
                     result='saved'
                     current=self.save(db,kind,key,revision+1,value,'edit' if value is not None else 'delete')
                 item=dict(op=op_id,status=result,entity=current,copy=copy)
-                db.execute('INSERT INTO requests VALUES(?,?,?,?)',(client,op_id,raw,encode(item)))
+                db.execute('INSERT INTO requests VALUES(?,?,?,?)',(client,op_id,pack_json(raw),pack_json(encode(item))))
                 results.append(item)
             db.execute('INSERT INTO clients VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET touched=excluded.touched,pending=excluded.pending',(client,stamp(),int(bool(pending))))
         return results
@@ -208,7 +225,7 @@ class CloudStore:
             copy=self.get(db,'note',key)
             if not key.startswith('conflict-') or not copy or copy['value'] is None:
                 raise ValueError('비교할 수 있는 복사본이 없습니다.')
-            row=db.execute("SELECT json_extract(result,'$.entity.id') FROM requests WHERE json_extract(result,'$.copy.id')=? LIMIT 1",(key,)).fetchone()
+            row=db.execute("SELECT json_extract(en_json_text(result),'$.entity.id') FROM requests WHERE json_extract(en_json_text(result),'$.copy.id')=? LIMIT 1",(key,)).fetchone()
             original=self.get(db,'note',row[0]) if row and row[0] else None
             inferred=False
             if not row:
