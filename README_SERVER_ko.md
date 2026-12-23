@@ -191,3 +191,17 @@ bash update_server.sh --apply
 페이지 접속, 로그인 성공/실패, 인증, 노트 저장, 파일 전송, 백업 및 오류를 표시합니다. 성공한 주기적 동기화 조회, 상태 확인, PDF 렌더링 및 정적 파일 요청은 생략합니다. 동일한 백그라운드 오류는 1분에 한 번 표시합니다. 토큰·비밀번호·필기 내용·URL 쿼리는 기록하지 않으며 Tailscale Serve 뒤에서는 실제 TCP 상대가 127.0.0.1로 표시될 수 있습니다.
 
 Ctrl+Shift+S 또는 사이드바 '현재 강의 내보내기'에서 현재 강의 ZIP/HTML/LaTeX/텍스트를 선택합니다. Tailscale HTTP에서도 일반 다운로드로 저장되며, HTTPS에서는 지원하는 경우 파일 저장 대화상자를 사용합니다. 전체 백업은 별도 버튼입니다.
+
+## 이산구조 명령어 및 PDF 텍스트 복사
+
+명령어 사전 또는 슬래시 검색에서 `이산구조` (또는 `discrete`)를 입력하면 논리·증명부터 집합, 알고리즘, 정수론, 귀납·점화식, 관계, 그래프 관련 명령어를 한 번에 찾을 수 있습니다. 기존 명령어도 그대로 동작합니다.
+
+- 명제 논리: `/and`, `/or`, `/not`, `/xor`, `/conditional`, `/biconditionalarrow`, `/equiv`, `/true`, `/false`
+- 편집 가능한 명제·진리표: `/implication`, `/biconditional`, `/truthtable`, `/truthtable3`, `/forallstatement`, `/existsstatement`, `/nestedquantifier`, `/inference`
+- 집합·함수: `/cardinality`, `/powerset`, `/cartesianproduct`, `/complement`, `/floor`, `/ceil`
+- 알고리즘·정수론: `/bigO`, `/bigOmega`, `/bigTheta`, `/mod`, `/congruence`, `/divisionalgorithm`, `/lcm`, `/crt`
+- 귀납·점화식·관계·그래프: `/induction`, `/recurrence`, `/inclusionexclusion`, `/equivclass`, `/relationpair`, `/graph`, `/graphpath`, `/degreeof`
+
+Tab으로 명령어를 확정하고 입력 칸을 이동하면서 수정할 수 있습니다. 진리표는 T/F 조합이 미리 들어가며 결과 열은 직접 채우는 방식입니다.
+
+PDF에 실제 공백 문자가 없어도 눈에 보이는 한글 어절 간격이 있다면 위치 기반으로 복원해 선택 복사와 텍스트 인용에 적용합니다. PDF 파일 자체는 변경하지 않습니다. 텍스트 레이어가 없는 스캔 이미지는 OCR 없이 복사할 수 없으며, 특수 글꼴이나 복잡한 읽기 순서에서는 추출이 완벽하지 않을 수 있습니다.

@@ -113,14 +113,16 @@ function pdfTextSelection(){
  const range=s.getRangeAt(0),text=range.toString().trim();
  return text?{range,text}:null;
 }
-// A PDF drag can leave focus on the body.
+// Handle PDF selections before editor/browser copy handlers, even if the
+// last focused element belongs to the note editor.
 document.addEventListener('copy',e=>{
- if(e.defaultPrevented||!e.clipboardData)return;
+ if(!e.clipboardData)return;
  const selected=pdfTextSelection();
  if(!selected)return;
  e.preventDefault();
+ e.stopImmediatePropagation();
  e.clipboardData.setData('text/plain',selected.text);
-});
+},true);
 E('enQuoteSelection').onmousedown=e=>e.preventDefault();
 E('enQuoteSelection').onclick=()=>{
  if(!pdf||!meta)return;

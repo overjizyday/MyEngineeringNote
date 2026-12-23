@@ -73,6 +73,7 @@ body{overflow:hidden}header{padding:0 12px;gap:8px;height:54px}.brand{font-size:
 .math:is([data-kind=underbrace],[data-kind=overbrace]) .brace-stack{min-width:1.3em;align-items:stretch;text-align:center}
 .math:is([data-kind=underbrace],[data-kind=overbrace]) .brace-mark{display:block;width:100%;height:.53em;min-width:1.3em;font-size:inherit;overflow:hidden;color:inherit;text-indent:-9999px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 14' preserveAspectRatio='none'%3E%3Cpath d='M1 1 Q1 7 10 7 H42 Q50 7 50 13 Q50 7 58 7 H90 Q99 7 99 1' fill='none' stroke='black' stroke-width='1.6' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center/100% 100% no-repeat;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .math[data-kind=overbrace] .brace-mark{transform:scaleY(-1)}
+.ds-truthtable{gap:2px 7px;border:1px solid var(--line);padding:4px}.ds-truthtable>.slot{text-align:center;min-width:2em}
 </style></head>
 <body><script>window.EN_TOKEN='__LOCAL_TOKEN__';try{const x=new XMLHttpRequest();x.open('GET','/state',false);x.send();window.EN_INITIAL=JSON.parse(x.responseText).state;for(const d of (window.EN_INITIAL?.docs||[])){const t=document.createElement('template');t.innerHTML=String(d.html||'');for(const n of [...t.content.querySelectorAll('*')]){if(!['SPAN','DIV','P','BR','B','STRONG','I','EM','U','H1','H2','H3','H4','UL','OL','LI','BLOCKQUOTE','SUP','SUB','FONT','IMG','S','STRIKE','DEL','MARK'].includes(n.tagName)){n.remove();continue}for(const a of [...n.attributes]){if(/^on/i.test(a.name)||['srcdoc','href','formaction','id'].includes(a.name)||a.name==='src'&&(n.tagName!=='IMG'||!/^\/capture\?id=[a-f0-9]{64}$/.test(a.value))||a.name==='style'&&/url\(|expression\(|@import/i.test(a.value))n.removeAttribute(a.name)}}d.html=t.innerHTML}}catch(e){window.EN_INITIAL=null}</script><header><button class="mobile-toggle" id="sideToggle" title="문서 목록">☰</button><div class="brand"><i>∑</i> EngineeringNote <span class="subbrand">v0.4.3 · PDF 연동</span></div><button id="enSidebar" title="문서 목록 접기">☰</button><div class="spacer"></div><span id="enTimer" class="en-timer">00:00:00</span><button id="enStart" class="primary">▶ 강의 시작</button><button id="enStop" disabled>■ 종료</button><button id="enLogs">활동 기록</button><span id="saveStatus" class="status">로컬 저장</span><button id="helpBtn" title="사용법">? 도움말</button><button id="themeBtn" title="테마 변경">◐</button></header>
 <div class="shell"><aside id="sidebar"><div class="side-heading">내 노트 <span class="en-folder-heading-actions"><button id="enNewFolder" title="새 폴더">+ 폴더</button><button id="newDoc" title="미분류 새 노트">＋</button></span></div><div id="docList" class="doclist"></div><div class="side-sep"></div><div class="side-heading">도구</div><button class="side-action" id="catalogBtn">⌕ 명령어 사전</button><button class="side-action" id="aliasBtn">＋ 사용자 명령어</button><button class="side-action" id="exampleBtn">◇ 예제 노트 만들기</button><div class="side-sep"></div><button class="side-action" id="templateBtn">＋ 선택 수식 템플릿 저장</button><button class="side-action" id="glossBtn">⌘ 문서 기호 사전</button><button class="side-action" id="refBtn"># 정리·수식 참조</button><button class="side-action" id="versionBtn">◷ 버전 기록</button><label class="small-note"><input type="checkbox" id="smartToggle"> 스마트 기호 변환</label><button class="side-action" id="smartRulesBtn">자동 변환 규칙 설정</button><div class="side-sep"></div><button class="side-action" id="texImportBtn">TeX (.tex) 가져오기</button><button class="side-action" id="latexBtn">TeX (.tex) 내보내기</button><button class="side-action" id="enBackup">통합 ZIP 백업 (PDF·로그 포함)</button><button class="side-action" id="enRestore">통합 ZIP 복원</button><input id="enRestoreFile" type="file" accept=".zip" hidden><button class="side-action" id="backupBtn">기존 형식 JSON 백업 (필기)</button><button class="side-action" id="importBtn">JSON 백업 가져오기</button><button class="side-action" id="printBtn">PDF / 인쇄</button><input type="file" id="importFile" accept=".json,application/json" hidden><div class="small-note">PDF·필기·로그는 PC 디스크에 저장됩니다.<br>강의 자료까지 포함하려면 통합 ZIP 백업을 이용하세요.</div></aside>
@@ -88,7 +89,7 @@ body{overflow:hidden}header{padding:0 12px;gap:8px;height:54px}.brand{font-size:
 <div id="popup" class="popup" role="listbox" aria-label="수식 명령어"><div class="popup-head"><b id="menuTitle">최근 사용</b><span id="menuCount"></span></div><div class="results" id="results"></div><div class="popup-foot"><span>↑ ↓ 이동 · Tab 확정</span><span>Esc 닫기</span></div></div><div id="toast" class="toast" role="status"></div>
 <dialog id="matrixDialog"><form id="matrixForm"><h2>행렬 삽입</h2><p>행과 열을 지정하세요. 각 원소에 수식과 명령어를 중첩할 수 있습니다.</p><div class="formgrid"><label class="field">행 (1–20)<input id="matrixRows" type="number" min="1" max="20" value="3" required></label><label class="field">열 (1–20)<input id="matrixCols" type="number" min="1" max="20" value="3" required></label><label class="field">괄호<select id="matrixBracket"><option value="square">대괄호 [ ]</option><option value="paren">소괄호 ( )</option><option value="det">행렬식 | |</option><option value="norm">이중 세로선 ‖ ‖</option></select></label><label class="field">초깃값<select id="matrixFill"><option value="empty">빈 행렬</option><option value="zero">영행렬</option><option value="identity">단위행렬 형태</option><option value="symbolic">기호 aᵢⱼ</option></select></label></div><div class="dialog-actions"><button type="button" data-close="matrixDialog">취소</button><button class="primary" type="submit">삽입</button></div></form></dialog>
 <dialog id="helpDialog"><h2>키보드 사용법 · v0.4.3</h2><p>Ctrl+Shift+S: HTML / LaTeX / 텍스트 / 현재 강의자료 ZIP 내보내기 (전체 백업은 사이드바) · ;;: 커서 위치에서 수식 입력 · /int, /sum 확정 직후 Tab: 기호 종류 순환 · Ctrl+Alt+F 반복: 선택식 분자/분모/원래 식 · Ctrl+Alt+R: 중괄호 설명 · Ctrl+Alt+D: 그림 그리기 (Ctrl+Z 실행 취소, Enter 그림 삽입) · Ctrl+Alt+E: 필기 설명 / PDF 텍스트 인용</p><p>슬래시 명령어로 필요한 구조를 삽입한 다음, 파란색 입력 칸을 바로 편집하세요.</p><table class="help-table"><tr><td>/star → Tab</td><td>수식 별표 ⋆ 삽입 · (⋆) 표기 및 뒤에서 참조</td></tr><tr><td>/</td><td>최근 사용 명령어 및 기본 명령어 표시</td></tr><tr><td>/s · /Sigma</td><td>접두어 검색, 대소문자 일치 우선</td></tr><tr><td>↑ / ↓</td><td>명령어 선택, 메뉴가 없을 때 행렬 위·아래 이동</td></tr><tr><td>Tab / Enter</td><td>메뉴 확정 또는 수식의 다음 입력 칸</td></tr><tr><td>Shift+Tab</td><td>이전 입력 칸</td></tr><tr><td>Ctrl+Enter</td><td>현재 수식 입력 칸에서 줄바꿈</td></tr><tr><td>&lt;= → Tab</td><td>입력 직후 ≤ / ⇐ 번갈아 표시</td></tr><tr><td>!=&gt; · !&lt;=</td><td>부정 함의 화살표 ⇏ · ⇍</td></tr><tr><td>Esc</td><td>메뉴 닫기 또는 현재 수식에서 나오기</td></tr><tr><td>^ / _</td><td>Space로 첨자 확정. t_0.5, t_(2), t_0.5^2 입력 가능. 첨자 바깥의 닫는 괄호 앞에서 첨자가 확정됩니다. 아래 첨자가 있으면 Tab으로 확정하고 다음 칸으로 이동합니다. Ctrl+Z는 원문 복원</td></tr><tr><td>Backspace / Delete</td><td>수식 밖에서 바로 앞 / 뒤 수식 전체 삭제</td></tr><tr><td>← / →</td><td>문자 단위 이동, 수식에 들어가 첫 칸부터 마지막 칸까지 이동</td></tr><tr><td>Ctrl/⌘+A</td><td>수식 칸 안에서도 현재 노트 본문 전체 선택</td></tr><tr><td>Alt+[ / Alt+]</td><td>근거 시작 ⌜ / 끝 ⌟</td></tr><tr><td>Ctrl+Alt+B</td><td>근거 코너 블록 삽입 또는 선택 영역 감싸기</td></tr><tr><td>[[</td><td>행렬 크기 설정 창 열기</td></tr><tr><td>Shift+← / →</td><td>문자 및 수식 블록 선택 (Ctrl+C 복사)</td></tr><tr><td>Ctrl/⌘+방향키</td><td>좌우: 현재 줄 안에서 단어 이동 · 위아래: 문단 이동</td></tr><tr><td>Ctrl/⌘+Shift+방향키</td><td>일반 본문: 단어/문단 선택 · 수식 내부: 블록 선택</td></tr><tr><td>Ctrl/⌘+K</td><td>슬래시 메뉴 열기</td></tr><tr><td>Ctrl/⌘+Z</td><td>실행 취소 (Shift를 더하면 다시 실행)</td></tr><tr><td>/matrix 3x4</td><td>3×4 빈 행렬을 즉시 삽입</td></tr><tr><td>/cases 5 · /rcases 5</td><td>조건별 수식 5행, 오른쪽 중괄호는 /rcases. 입력 칸 안에서 /caseadd로 행 추가</td></tr><tr><td>/identity 4</td><td>4×4 단위행렬을 즉시 삽입</td></tr><tr><td>Ctrl/⌘+S</td><td>로컬 저장</td></tr><tr><td>행렬에 TSV 붙여넣기</td><td>엑셀 등에서 복사한 여러 셀을 삽입</td></tr></table><p>수식 칸의 기본값은 첫 진입 시 선택됩니다. 입력하면 대체되고, 클릭하면 원하는 위치를 수정할 수 있습니다. 수식 안에서도 /frac, /sigma 등 명령어를 사용하세요.</p><div class="dialog-actions"><button data-close="helpDialog" class="primary">닫기</button></div></dialog>
-<dialog id="catalogDialog"><h2>명령어 사전</h2><p>명령어를 검색하고 선택하면 편집기에 삽입합니다.</p><input id="catalogSearch" placeholder="예: sigma, matrix, 기저" style="width:100%"><div class="catalog" id="catalogList"></div><div class="dialog-actions"><button data-close="catalogDialog">닫기</button></div></dialog>
+<dialog id="catalogDialog"><h2>명령어 사전</h2><p>명령어를 검색하고 선택하면 편집기에 삽입합니다.</p><input id="catalogSearch" placeholder="예: sigma, 진리표, 이산구조, matrix" style="width:100%"><div class="catalog" id="catalogList"></div><div class="dialog-actions"><button data-close="catalogDialog">닫기</button></div></dialog>
 <dialog id="texDialog"><h2>TeX 내보내기</h2><p>완전한 문서(.tex) 또는 기존 LaTeX 문서에 붙여 넣을 본문을 선택하세요. 한글은 XeLaTeX + kotex를 권장합니다.</p><label class="field">내보낼 형식<select id="texMode"><option value="full">완전한 LaTeX 문서 (.tex)</option><option value="body">본문만 (.tex)</option></select></label><textarea id="texPreview" readonly aria-label="LaTeX 원본" style="width:100%;height:240px;box-sizing:border-box;font-family:monospace;font-size:12px;margin-top:12px"></textarea><div class="dialog-actions"><button data-close="texDialog">닫기</button><button id="texCopy">원본 복사</button><button class="primary" id="texSave">.tex 다운로드</button></div></dialog><dialog id="aliasDialog"><form id="aliasForm"><h2>사용자 명령어 등록</h2><p>자주 사용하는 기호나 템플릿에 나만의 슬래시 명령어를 지정하세요.</p><div class="formgrid"><label class="field full">새 명령어 (슬래시 제외)<input id="aliasName" required placeholder="예: myproj" maxlength="35" pattern="[A-Za-z0-9가-힣_-]+"></label><label class="field full">기존 명령어 연결<select id="aliasTarget"></select></label><label class="field full">직접 입력할 기호 (선택, 기존 연결 대신 사용)<input id="aliasSymbol" placeholder="예: ⊥, ℬ, α₀" maxlength="30"></label></div><div class="dialog-actions"><button type="button" data-close="aliasDialog">취소</button><button class="primary" type="submit">저장</button></div></form></dialog>
 <dialog id="wrapDialog"><h2>선택한 수식 구조 변환</h2><p>선택한 내용을 유지하면서 새로운 수식으로 감쌉니다.</p><input id="wrapSearch" placeholder="/frac, /sqrt, /norm …" style="width:100%"><div id="wrapList" class="tool-list"></div><div class="dialog-actions"><button data-close="wrapDialog">닫기</button></div></dialog>
 <dialog id="texImportDialog"><h2>LaTeX 가져오기</h2><p>일반 수식, 분수, 첨자, 행렬, 합, 근호, 정렬식 등을 편집 가능한 구조로 변환합니다. 사용자 매크로 및 복잡한 문서 환경은 원문으로 유지됩니다.</p><input id="texFile" type="file" accept=".tex,.txt"><textarea id="texInput" placeholder="\(\frac{a}{b}\)" class="tool-text"></textarea><div class="dialog-actions"><button data-close="texImportDialog">취소</button><button id="texNew">새 노트</button><button class="primary" id="texInsert">현재 위치에 삽입</button></div></dialog>
@@ -848,6 +849,139 @@ document.addEventListener('pointerdown',e=>{if(en03Cycle?.type==='frac'&&e.targe
 
 Object.assign(enFormatSpecs,{fraction:['선택 식 분수','Ctrl+Alt+F','⅟'],brace:['선택 식 중괄호 설명','Ctrl+Alt+R','⏟'],sketch:['그림 그리기','Ctrl+Alt+D','✎']});
 for(const k of ['fraction','brace']){const b=el('button','',enFormatSpecs[k][2]);b.type='button';b.dataset.formatKind=k;b.onmousedown=e=>e.preventDefault();b.onclick=()=>en03Wrap(k==='fraction'?'frac':'brace');enFloat.querySelector('.en-float-row').append(b)}enUpdateFormatTips();
+$('menuCount').textContent=commands.length+'개';
+
+// Discrete Structures: logic, proofs, sets, algorithms, number theory, relations and graphs.
+const discreteAliases={
+ arrowright:['conditional','implicationarrow','조건문','함의화살표'],
+ arrowboth:['biconditionalarrow','쌍조건문'],
+ iff:['iffarrow','필요충분'],equiv:['equivalence','논리적동치','합동식'],
+ land:['wedge','conjunction','논리곱'],lor:['vee','disjunction','논리합'],
+ neg:['lnot','negation','부정'],oplus:['xor','exclusiveor','배타적논리합'],
+ uparrow:['nand','부정논리곱'],downarrow:['nor','부정논리합'],
+ forall:['universal','전칭','전칭한정기호'],exists:['existential','존재한정기호'],
+ nexists:['notexists','존재하지않음'],top:['tautology','항진명제'],bot:['contradiction','모순'],
+ models:['entails','논리적귀결'],vdash:['provable','추론'],
+ union:['합집합'],intersection:['교집합'],setminus:['difference','차집합'],
+ subset:['strictsubset'],subseteq:['부분집합'],emptyset:['공집합'],
+ times:['cartesian','cartesianproduct','데카르트곱'],circ:['composition','함수합성'],
+ mid:['divides','나누어떨어짐','약수'],gcd:['최대공약수'],binomial:['choose','combination','조합','이항계수'],
+ bar:['complement','여집합'],matrix:['booleanmatrix','adjacencymatrix','관계행렬','인접행렬'],
+ cong:['isomorphism','동형'],sim:['relation','관계'],qed:['증명종료'],
+};
+for(const [name,aliases] of Object.entries(discreteAliases)){
+ const c=commands.find(c=>c.name===name);if(c)c.aliases=[...new Set([...c.aliases,...aliases,'discrete','이산구조'])];
+}
+for(const [name,char,desc,tex,aliases] of [
+ ['true','T','참 (진리값)','\\mathrm{T}',['truthvalue','참']],
+ ['false','F','거짓 (진리값)','\\mathrm{F}',['falsity','거짓']],
+ ['existsone','∃!','유일 존재 한정기호','\\exists!',['existsunique','유일존재']],
+ ['notequiv','≢','논리적 동치 아님 / 합동 아님','\\not\\equiv',['동치아님']],
+ ['nvdash','⊬','증명할 수 없음','\\nvdash',['notprovable']],
+ ['notmodels','⊭','논리적 귀결 아님','\\nvDash',['notentails']],
+ ['subsetneq','⊊','진부분집합','\\subsetneq',['properSubset','진부분집합']],
+ ['supsetneq','⊋','진상위집합','\\supsetneq',['properSuperset','진상위집합']],
+ ['nsupseteq','⊉','상위집합 아님','\\nsupseteq',[]],
+ ['bigcup','⋃','여러 집합의 합집합','\\bigcup',['합집합전체']],
+ ['bigcap','⋂','여러 집합의 교집합','\\bigcap',['교집합전체']],
+ ['symdiff','△','대칭차집합','\\triangle',['symmetricdifference','대칭차집합']],
+ ['nmid','∤','나누어떨어지지 않음','\\nmid',['notdivides','약수아님']],
+ ['ncong','≇','합동 / 동형 아님','\\ncong',['notisomorphic']],
+ ['prec','≺','엄격한 순서 관계','\\prec',['strictorder']],
+ ['preceq','≼','부분 순서 관계','\\preceq',['partialorder','부분순서']],
+ ['succ','≻','엄격한 역순서 관계','\\succ',[]],
+ ['succeq','≽','역부분 순서 관계','\\succeq',[]],
+ ['nsubset','⊄','부분집합 아님','\\not\\subset',['notsubset']],
+ ['hookrightarrow','↪','단사 함수 화살표','\\hookrightarrow',['injection','단사']],
+ ['twoheadrightarrow','↠','전사 함수 화살표','\\twoheadrightarrow',['surjection','전사']],
+ ['longrightarrow','⟶','긴 화살표','\\longrightarrow',['longto']],
+]){
+ sym(name,char,desc,tex,[...aliases,'discrete','이산구조']);
+ // T/F are also ordinary variable names in other courses.
+ if(char!=='T'&&char!=='F')symbolLatex.set(char,tex);
+}
+// A fixed piece has display text and TeX; a slot has initial text and an accessible label.
+const dsOp=(display,tex=display)=>({display,tex}),dsSlot=(value,label)=>({value,label});
+const dsSpecs=new Map();
+function dsTemplate(name,desc,aliases,parts){
+ dsSpecs.set(name,parts);
+ tmpl(name,parts.map(p=>p.label?p.value:p.display).join(''),desc,name,[...aliases,'discrete','이산구조']);
+}
+const D=dsOp,S=dsSlot;
+dsTemplate('implication','조건명제 · 전건과 후건',['ifthen','조건명제'],[S('p','전건'),D(' → ','\\to '),S('q','후건')]);
+dsTemplate('biconditional','쌍조건명제',['iffstatement','쌍조건명제'],[S('p','왼쪽 명제'),D(' ↔ ','\\leftrightarrow '),S('q','오른쪽 명제')]);
+dsTemplate('logicalequivalence','논리적 동치 관계',['동치식'],[S('p','왼쪽 명제'),D(' ≡ ','\\equiv '),S('q','오른쪽 명제')]);
+dsTemplate('forallstatement','전칭 명제 · 변수와 술어',['universalstatement','전칭명제'],[D('∀','\\forall '),S('x','변수'),D(' '),S('P(x)','술어')]);
+dsTemplate('existsstatement','존재 명제 · 변수와 술어',['existentialstatement','존재명제'],[D('∃','\\exists '),S('x','변수'),D(' '),S('P(x)','술어')]);
+dsTemplate('nestedquantifier','중첩 한정기호 · 두 한정기호와 술어',['중첩한정기호'],[S('∀','첫 한정기호'),S('x','첫 변수'),D(' '),S('∃','둘째 한정기호'),S('y','둘째 변수'),D(' '),S('P(x,y)','술어')]);
+dsTemplate('cardinality','집합의 크기',['card','기수','집합크기'],[D('|','\\lvert '),S('A','집합'),D('|','\\rvert ')]);
+dsTemplate('powerset','멱집합',['powerSet','멱집합'],[D('𝒫(','\\mathcal{P}\\left('),S('A','집합'),D(')','\\right)')]);
+dsTemplate('orderedpair','순서쌍',['tuple','순서쌍'],[D('(','\\left('),S('a','첫 원소'),D(', '),S('b','둘째 원소'),D(')','\\right)')]);
+dsTemplate('floor','바닥 함수',['floorfunction','내림'],[D('⌊','\\left\\lfloor '),S('x','입력값'),D('⌋','\\right\\rfloor ')]);
+dsTemplate('ceil','천장 함수',['ceiling','올림'],[D('⌈','\\left\\lceil '),S('x','입력값'),D('⌉','\\right\\rceil ')]);
+dsTemplate('bigO','시간 복잡도 · 빅오',['bigoh','빅오','점근표기'],[D('O(','O\\left('),S('f(n)','복잡도 함수'),D(')','\\right)')]);
+dsTemplate('bigOmega','점근 하한 · 빅오메가',['빅오메가'],[D('Ω(','\\Omega\\left('),S('f(n)','복잡도 함수'),D(')','\\right)')]);
+dsTemplate('bigTheta','점근 상하한 · 빅세타',['빅세타'],[D('Θ(','\\Theta\\left('),S('f(n)','복잡도 함수'),D(')','\\right)')]);
+dsTemplate('mod','모듈러 연산 · 나머지',['modulo','나머지','모듈러'],[S('a','정수'),D(' mod ','\\bmod '),S('m','법')]);
+dsTemplate('congruence','정수의 합동식',['pmod','modcongruence','합동'],[S('a','좌변'),D(' ≡ ','\\equiv '),S('b','우변'),D(' (mod ','\\pmod{'),S('m','법'),D(')','}')]);
+dsTemplate('divisionalgorithm','나눗셈 알고리즘',['euclideandivision','나눗셈정리'],[S('a','피제수'),D(' = '),S('d','제수'),D(' · ','\\cdot '),S('q','몫'),D(' + '),S('r','나머지')]);
+dsTemplate('lcm','최소공배수',['최소공배수'],[D('lcm(','\\operatorname{lcm}\\left('),S('a','정수 1'),D(', '),S('b','정수 2'),D(')','\\right)')]);
+dsTemplate('induction','수학적 귀납법 · 귀납 단계',['inductivestep','귀납법'],[S('P(k)','귀납 가정'),D(' → ','\\to '),S('P(k+1)','귀납 결론')]);
+dsTemplate('recurrence','점화식',['recursiverelation','점화식'],[S('a(n)','수열 항'),D(' = '),S('a(n-1)+a(n-2)','점화식의 우변')]);
+dsTemplate('permutation','순열',['npr','순열'],[D('P(','P\\left('),S('n','전체 개수'),D(', '),S('r','선택 개수'),D(')','\\right)')]);
+dsTemplate('equivclass','동치류',['equivalenceclass','동치류'],[D('[','\\left['),S('a','대표 원소'),D(']','\\right]')]);
+dsTemplate('relationpair','관계 · 두 집합의 곱의 부분집합',['binaryrelation','이항관계'],[S('R','관계'),D(' ⊆ ','\\subseteq '),S('A','정의역 집합'),D(' × ','\\times '),S('B','공역 집합')]);
+dsTemplate('graph','그래프 · 정점과 간선 집합',['graphmodel','그래프'],[S('G','그래프 이름'),D(' = ('),S('V','정점 집합'),D(', '),S('E','간선 집합'),D(')')]);
+dsTemplate('degreeof','그래프 정점의 차수',['vertexdegree','차수'],[D('deg(','\\deg\\left('),S('v','정점'),D(')','\\right)')]);
+dsTemplate('neighborhood','정점의 이웃 집합',['neighbourhood','이웃집합'],[D('N(','N\\left('),S('v','정점'),D(')','\\right)')]);
+dsTemplate('inclusionexclusion','포함·배제 원리 (두 집합)',['inclusion-exclusion','포함배제'],[S('|A ∪ B|','합집합 크기'),D(' = '),S('|A|','집합 A 크기'),D(' + '),S('|B|','집합 B 크기'),D(' − ','-'),S('|A ∩ B|','교집합 크기')]);
+dsTemplate('crt','중국인의 나머지 정리 · 합동 조건',['chineseremainder','중국인의나머지정리'],[S('x','미지의 정수'),D(' ≡ ','\\equiv '),S('a','첫 나머지'),D(' (mod ','\\pmod{'),S('m','첫 법'),D('), ','},\\quad '),S('x','미지의 정수'),D(' ≡ ','\\equiv '),S('b','둘째 나머지'),D(' (mod ','\\pmod{'),S('n','둘째 법'),D(')','}')]);
+dsTemplate('sequence','수열 · 항과 첨자 범위',['수열'],[S('a(n)','일반항'),D(', '),S('n ≥ 0','첨자 범위')]);
+dsTemplate('graphedge','그래프 간선 · 끝 정점',['edge','간선'],[D('{','\\left\\{'),S('u','정점 1'),D(', '),S('v','정점 2'),D('}','\\right\\}')]);
+dsTemplate('graphpath','그래프 경로 · 정점의 순서',['path','경로'],[S('v₀','시작 정점'),D(' → ⋯ → ','\\to\\cdots\\to '),S('vₙ','끝 정점')]);
+dsTemplate('graphdistance','두 정점 사이 최단 거리',['distance','그래프거리'],[D('d('),S('u','정점 1'),D(', '),S('v','정점 2'),D(')')]);
+for(const [name,preview,desc,aliases] of [
+ ['truthtable','p | q | p ∧ q','2변수 진리표 · 결과 칸 편집',['truth','진리표','truth2']],
+ ['truthtable3','p | q | r | 식','3변수 진리표 · 결과 칸 편집',['truth3','3변수진리표']],
+ ['inference','p, p→q / ∴ q','추론 규칙 · 전제와 결론',['infer','modusponens','추론규칙']],
+])tmpl(name,preview,desc,name,[...aliases,'discrete','이산구조']);
+function dsTruthValues(n){
+ const rows=[Array.from({length:n},(_,i)=>'pqr'[i]).concat(n===2?'p ∧ q':'P(p,q,r)')];
+ for(let r=0;r<2**n;r++)rows.push(Array.from({length:n},(_,i)=>(r&(1<<(n-i-1)))?'F':'T').concat(''));
+ return rows;
+}
+const dsOldTemplate=createTemplate;
+createTemplate=function(k){
+ if(dsSpecs.has(k)){
+  const w=wrap(k);
+  for(const p of dsSpecs.get(k))w.append(p.label?slot(p.value,p.label):op(p.display));
+  return w;
+ }
+ if(k==='inference'){
+  const w=wrap(k),f=el('span','frac');
+  f.append(slot('p, p → q','전제'),slot('q','결론'));w.append(f);return w;
+ }
+ if(k==='truthtable'||k==='truthtable3'){
+  const n=k==='truthtable'?2:3,w=wrap(k),g=el('span','matrix-grid ds-truthtable');
+  g.style.gridTemplateColumns='repeat('+(n+1)+',max-content)';
+  dsTruthValues(n).forEach((row,i)=>row.forEach((v,j)=>g.append(slot(v,i===0?'열 제목 '+(j+1):i+'행 '+(j+1)+'열'))));
+  w.append(g);return w;
+ }
+ return dsOldTemplate(k);
+};
+const dsOldLatex=mathLatex;
+mathLatex=function(w){
+ const k=w.dataset.kind,d=directSlots(w),v=i=>d[i]?childrenLatex(d[i],true):'';
+ if(dsSpecs.has(k)){let i=0;return dsSpecs.get(k).map(p=>p.label?v(i++):p.tex).join('');}
+ if(k==='inference')return '\\frac{'+v(0)+'}{'+v(1)+'}';
+ if(k==='truthtable'||k==='truthtable3'){
+  const n=k==='truthtable'?2:3,cols=n+1;
+  const rows=Array.from({length:2**n+1},(_,r)=>Array.from({length:cols},(_,c)=>v(r*cols+c)).join(' & '));
+  return '\\begin{array}{'+'c'.repeat(n)+'|c}'+rows[0]+' \\\\ \\hline '+rows.slice(1).join(' \\\\ ')+'\\end{array}';
+ }
+ return dsOldLatex(w);
+};
+rebuildAliases();
 $('menuCount').textContent=commands.length+'개';
 
 </script><script src="/app-extra.js"></script></body></html>

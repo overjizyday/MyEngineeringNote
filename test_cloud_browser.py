@@ -116,6 +116,41 @@ class BrowserIntegration(unittest.TestCase):
         self.assertTrue(a.js("localStorage.getItem('EngineeringNote-cloud-bearer-v1')!==null"))
         self.assertEqual(a.js("window.EN_AUTH_HEADERS().Authorization"),'Bearer '+token)
 
+    def test_discrete_commands_and_pdf_copy(self):
+        fixture,a,b=self.browser_tabs()
+        b.call('Page.navigate',url='about:blank')
+        a.call('Page.bringToFront')
+        a.js("switchDoc(data.docs.find(d=>d.id==='a'));null")
+        self.assertEqual(a.js("searchCommands('xor')[0].char"),'⊕')
+        self.assertGreaterEqual(a.js("searchCommands('이산구조').length"),40)
+        a.text(' /truthtable')
+        a.call('Input.dispatchKeyEvent',type='keyDown',key='Tab',code='Tab')
+        a.call('Input.dispatchKeyEvent',type='keyUp',key='Tab',code='Tab')
+        self.assertEqual(a.js("editor.querySelectorAll('[data-kind=truthtable] .slot').length"),15)
+        self.assertIn(r"\begin{array}",a.js("mathLatex(editor.querySelector('[data-kind=truthtable]'))"))
+        self.assertIn(r"\pmod{m}",a.js("mathLatex(createTemplate('congruence'))"))
+        self.assertIn(r"\forall",a.js("mathLatex(createTemplate('forallstatement'))"))
+
+        with pymupdf.open() as document:
+            page=document.new_page()
+            x=60
+            for text in ['구성','명제의','진리값과']:
+                page.insert_text((x,100),text,fontname='korea',fontsize=18)
+                x+=pymupdf.get_text_length(text,fontname='korea',fontsize=18)+4
+            pdf=base64.b64encode(document.tobytes()).decode()
+        a.js(f"""(async()=>{{const input=$('enFile'),files=new DataTransfer();
+          files.items.add(new File([Uint8Array.from(atob('{pdf}'),c=>c.charCodeAt(0))],'spacing.pdf',{{type:'application/pdf'}}));
+          input.files=files.files;await input.onchange({{target:input}})}})()""")
+        wait(lambda:a.js("$('enText').children.length===3"))
+        copied=a.js("""(()=>{
+          const root=$('enText'),range=document.createRange(),s=getSelection();
+          range.selectNodeContents(root);s.removeAllRanges();s.addRange(range);
+          const clip=new DataTransfer();
+          document.dispatchEvent(new ClipboardEvent('copy',{clipboardData:clip,bubbles:true,cancelable:true}));
+          return clip.getData('text/plain');
+        })()""")
+        self.assertEqual(copied,'구성 명제의 진리값과')
+
     def test_lecture_export_keyboard_and_download(self):
         from io import BytesIO
         from zipfile import ZipFile
