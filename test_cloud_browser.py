@@ -60,7 +60,7 @@ class Tab:
 
 
 class BrowserIntegration(unittest.TestCase):
-    def browser_tabs(self,tailnet=False):
+    def browser_tabs(self,tailnet=False,seed=None):
         chrome=os.environ.get('CHROME_PATH','C:/Program Files/Google/Chrome/Application/chrome.exe')
         if not Path(chrome).exists():
             self.skipTest('CHROME_PATH is not available')
@@ -71,6 +71,7 @@ class BrowserIntegration(unittest.TestCase):
         fixture=Fixture()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp(tailnet=tailnet)
+        if seed: seed(fixture)
         options=[]
         if tailnet:
             # Preserve the numeric tailnet URL and Chromium's insecure-context policy.
@@ -115,6 +116,54 @@ class BrowserIntegration(unittest.TestCase):
         wait(lambda:a.js("!!window.EN_SYNC && !![...document.querySelectorAll('button')].find(b=>b.textContent==='서버 관리')"))
         self.assertTrue(a.js("localStorage.getItem('EngineeringNote-cloud-bearer-v1')!==null"))
         self.assertEqual(a.js("window.EN_AUTH_HEADERS().Authorization"),'Bearer '+token)
+
+    def test_paged_sync_batches_and_server_status_copy(self):
+        def seed(fixture):
+            with fixture.db.connection(True) as db:
+                for i in range(6):
+                    key='seed-%02d'%i
+                    fixture.db.save(db,'note',key,1,fixture.note(key,'한'*50000),'edit')
+        fixture,a,b=self.browser_tabs(seed=seed)
+        b.call('Page.navigate',url='about:blank')
+        a.call('Page.bringToFront')
+        self.assertEqual(a.js("data.docs.filter(n=>n.id.startsWith('seed-')).length"),6)
+        batches=a.js("""(async()=>{
+          window.batchCalls=[];const real=window.fetch;
+          window.fetch=async(path,init)=>{
+            if((path==='/sync'||path==='/log')&&init?.method==='POST'){
+              const body=JSON.parse(init.body);
+              batchCalls.push({path,count:(body.ops||body.events).length,bytes:new TextEncoder().encode(init.body).length});
+            }
+            return real(path,init);
+          };
+          for(let i=0;i<12;i++)data.docs.push({id:'mobile-'+i,title:'Mobile '+i,
+            html:i<6?'한'.repeat(50000):'small',updated:Date.now()});
+          window.EN_SYNC.capture();
+          window.EN_SYNC.logs(Array.from({length:70},(_,i)=>({id:'log-'+i,session:'mobile-log',text:'한'.repeat(1000)})));
+          await window.EN_SYNC.flush();
+          return batchCalls;
+        })()""")
+        writes=[x for x in batches if x['path']=='/sync']
+        logs=[x for x in batches if x['path']=='/log']
+        self.assertEqual(sum(x['count'] for x in writes),12)
+        self.assertGreater(len(writes),3)
+        self.assertTrue(all(x['count']<=4 and x['bytes']<=256*1024 for x in writes))
+        self.assertEqual(sum(x['count'] for x in logs),70)
+        self.assertTrue(all(x['count']<=32 and x['bytes']<=256*1024 for x in logs))
+        self.assertEqual(len([d for d in fixture.db.state()['docs'] if d['id'].startswith('mobile-')]),12)
+        self.assertEqual(len((fixture.root/'logs'/'mobile-log.jsonl').read_text().splitlines()),70)
+        # Clipboard API is unavailable on ordinary HTTP. Test the modal-local copy fallback.
+        a.js("""Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});
+          window.copiedStatus=null;
+          document.execCommand=command=>{if(command==='copy'){window.copiedStatus=document.activeElement.value;return true}return false};
+          [...document.querySelectorAll('button')].find(b=>b.textContent==='서버 관리').click();null""")
+        wait(lambda:a.js("!![...document.querySelectorAll('button')].find(b=>b.textContent==='서버 상태 복사'&&!b.disabled)"))
+        a.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='서버 상태 복사').click();null")
+        copied=a.js("JSON.parse(copiedStatus)")
+        self.assertEqual(copied['notes'],20)
+        self.assertEqual(copied['version'],'0.4.4')
+        a.js("document.execCommand=()=>false;[...document.querySelectorAll('button')].find(b=>b.textContent==='서버 상태 복사').click();null")
+        self.assertEqual(a.js("document.querySelector('textarea[aria-label=\"서버 상태 복사할 텍스트\"]').value"),a.js("copiedStatus"))
 
     def test_discrete_commands_and_pdf_copy(self):
         fixture,a,b=self.browser_tabs()

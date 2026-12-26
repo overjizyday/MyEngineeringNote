@@ -28,7 +28,7 @@ import pymupdf
 import cloud_legacy as server
 from cloud_backup import maintain_backups,write_archive
 from cloud_server import CloudHTTP,PASSWORD_ROUNDS,read_config
-from cloud_store import CloudStore
+from cloud_store import CloudStore,FEED_PAGE_ROWS,FEED_PAGE_BYTES
 from manage_release import check_health, restore_database
 from migrate_local_data import migrate
 from cloud_transport import configure_tailnet_http, direct_opener, server_url, source_allowed
@@ -181,6 +181,84 @@ class CloudIntegration(unittest.TestCase):
         self.assertEqual(recovered['value']['html'],'old')
         reopened=CloudStore(self.root/'cloud.sqlite3')
         self.assertIn('changed A',[d['html'] for d in reopened.state()['docs']])
+
+    def test_paged_snapshot_and_incremental_sync_with_concurrent_changes(self):
+        writer,mobile=Client(self.url).login(),Client(self.url).login()
+        with self.db.connection(True) as db:
+            for i in range(24):
+                key='bulk-%02d'%i
+                html='한'*30000 if i<8 else 'small'
+                self.db.save(db,'note',key,1,self.note(key,html),'edit')
+        def fetch(**params):
+            raw=mobile.raw('/sync?'+urlencode({'client':'mobile','paged':'1',**params}))
+            page=json.loads(raw)
+            self.assertLessEqual(len(page['entities']),FEED_PAGE_ROWS)
+            self.assertLessEqual(len(raw),FEED_PAGE_BYTES)
+            return page
+        page=fetch()
+        first_cursor=page['cursor']
+        self.assertTrue(page['reset'])
+        self.assertTrue(page['snapshot'])
+        self.assertTrue(page['more'])
+        entities={}
+        def merge(current):
+            for item in current['entities']:
+                key=(item['kind'],item['id'])
+                if key not in entities or item['revision']>=entities[key]['revision']:
+                    entities[key]=item
+        merge(page)
+        # A key before the page cursor, a previously read note edit, and a deletion
+        # during paging must all appear after incremental catch-up.
+        writer.change('writer','new','00-before',0,self.note('00-before','new'))
+        writer.change('writer','edit','a',1,self.note('a','updated'))
+        writer.change('writer','delete','bulk-06',1,None)
+        requests=1
+        while page['more']:
+            old=page
+            page=fetch(snapshot=json.dumps(page['snapshot'])) if page.get('snapshot') else fetch(since=page['cursor'])
+            if old.get('snapshot'):
+                self.assertEqual(page['cursor'],first_cursor)
+                self.assertFalse(page['reset'])
+            merge(page)
+            requests+=1
+            self.assertLess(requests,50)
+        self.assertGreater(requests,3)
+        self.assertEqual(entities[('note','a')]['value']['html'],'updated')
+        self.assertEqual(entities[('note','00-before')]['value']['html'],'new')
+        self.assertIsNone(entities[('note','bulk-06')]['value'])
+        expected={x['id']:x['html'] for x in self.db.state()['docs']}
+        actual={item['id']:item['value']['html'] for item in entities.values() if item['kind']=='note' and item['value']}
+        self.assertEqual(actual,expected)
+        cursor=page['cursor']
+        with self.db.connection(True) as db:
+            for i in range(20):
+                key='later-%02d'%i
+                self.db.save(db,'note',key,1,self.note(key,'글'*30000),'edit')
+        ids=[]
+        while True:
+            page=fetch(since=cursor)
+            self.assertGreater(page['cursor'],cursor)
+            cursor=page['cursor']
+            ids.extend(x['id'] for x in page['entities'])
+            if not page['more']: break
+        self.assertEqual(ids,['later-%02d'%i for i in range(20)])
+
+    def test_paged_sync_single_large_record_and_legacy_compatibility(self):
+        c=Client(self.url).login()
+        head=c.json('/sync?client=legacy')
+        self.assertTrue(head['reset'])
+        self.assertFalse(head['more'])
+        self.assertNotIn('snapshot',head)
+        c.change('writer','large','large',0,self.note('large','글'*100000))
+        c.change('writer','small','small',0,self.note('small','next'))
+        page=c.json('/sync?'+urlencode({'client':'mobile','paged':'1','since':head['cursor']}))
+        self.assertEqual([x['id'] for x in page['entities']],['large'])
+        self.assertTrue(page['more'])
+        final=c.json('/sync?'+urlencode({'client':'mobile','paged':'1','since':page['cursor']}))
+        self.assertEqual([x['id'] for x in final['entities']],['small'])
+        self.assertFalse(final['more'])
+        # A malformed snapshot cursor must not silently skip any data.
+        self.fails(400,lambda:c.json('/sync?client=mobile&paged=1&snapshot=%7B%7D'))
 
     def test_migration_pdf_marks_logs_backup_and_restore(self):
         c=Client(self.url).login()

@@ -19,6 +19,23 @@ const cacheOwner=uuid();
 let db,client,cacheKey,work,shadow=new Map(),booting=true,timer=0,inflight=null,failure=0,conflict=false,authed=false;
 let saveChain=Promise.resolve();
 const SAVE_DELAY=750,MAX_SAVE_DELAY=4000;
+// Keep each request small without changing the 12-second network timeout.
+// A single oversized note/event must remain whole for revision checks and replay.
+const SYNC_BATCH_BYTES=256*1024,SYNC_BATCH_OPS=4,LOG_BATCH_EVENTS=32;
+const textEncoder=new TextEncoder();
+let snapshotPull=null;
+const wireOp=({op,kind,id,base,value})=>({op,kind,id,base,value});
+function boundedBatch(rows,maxItems,envelope,project=x=>x){
+ const batch=[];
+ let bytes=textEncoder.encode(JSON.stringify(envelope)).length;
+ for(const row of rows){
+  if(batch.length>=maxItems)break;
+  const extra=textEncoder.encode(JSON.stringify(project(row))).length+(batch.length?1:0);
+  if(batch.length&&bytes+extra>SYNC_BATCH_BYTES)break;
+  batch.push(row);bytes+=extra;
+ }
+ return batch;
+}
 let lastEdit=0,firstEdit=0,draftTimer=0,titleComposing=false;
 const normalize=(kind,value)=>{
  if(value==null)return null;
@@ -113,20 +130,37 @@ async function session(){
  const info=await request('/sync/session');
  window.EN_TOKEN=info.csrf;authed=true;
 }
-function mergeEntity(item){
+function mergeEntity(item,entities=work.entities){
  if(!item)return;
- const key=keyOf(item),prior=work.entities[key];
- if(!prior||item.revision>=prior.revision)work.entities[key]=item;
+ const key=keyOf(item),prior=entities[key];
+ if(!prior||item.revision>=prior.revision)entities[key]=item;
 }
 async function pull(){
- let page;
+ let page,received=0;
  do{
-  const query=new URLSearchParams({client,pending:work.out.length||work.logs.length?'1':'0'});
-  if(work.cursor!=null)query.set('since',work.cursor);
+  const query=new URLSearchParams({client,paged:'1',pending:work.out.length||work.logs.length?'1':'0'});
+  if(snapshotPull?.next)query.set('snapshot',JSON.stringify(snapshotPull.next));
+  else if(snapshotPull?.cursor!=null)query.set('since',snapshotPull.cursor);
+  else if(work.cursor!=null)query.set('since',work.cursor);
   page=await request('/sync?'+query);
-  if(page.reset)work.entities={};
-  for(const item of page.entities)mergeEntity(item);
-  work.cursor=page.cursor;
+  if(page.reset){
+   // Do not replace the visible model or its saved cursor with an incomplete snapshot.
+   snapshotPull=Object.hasOwn(page,'snapshot')?{entities:{},next:null,cursor:null}:null;
+   if(!snapshotPull)work.entities={}; // Compatibility during rollback to an older server.
+  }
+  if(snapshotPull){
+   for(const item of page.entities)mergeEntity(item,snapshotPull.entities);
+   snapshotPull.next=page.snapshot??null;snapshotPull.cursor=page.cursor;
+   // Keep staging through the post-snapshot catch-up too, including after a retry.
+   if(!page.more&&!snapshotPull.next){
+    work.entities=snapshotPull.entities;work.cursor=snapshotPull.cursor;snapshotPull=null;
+   }
+  }else{
+   for(const item of page.entities)mergeEntity(item);
+   work.cursor=page.cursor;
+  }
+  received+=page.entities.length;
+  if(page.more)setStatus('동기화 중 · '+received+'개 수신');
  }while(page.more);
 }
 function visible(){
@@ -300,19 +334,19 @@ async function exchange(force){
  while(work.out.length&&!composingInput()){
   const ready=work.out.filter(op=>!op.after);
   if(!ready.length)throw Error('동기화 대기열 순서 오류');
-  const batch=ready.filter(op=>op.sealed||force||!nextSaveDelay()).slice(0,8);
+  const batch=boundedBatch(ready.filter(op=>op.sealed||force||!nextSaveDelay()),SYNC_BATCH_OPS,{client,ops:[],pending:true},wireOp);
   if(!batch.length)break;
   for(const op of batch)op.sealed=true;
   if(work.out.every(op=>op.sealed)){firstEdit=0;lastEdit=0}
   await durable();
-  const {results}=await post('/sync',{client,ops:batch.map(({op,kind,id,base,value})=>({op,kind,id,base,value})),pending:true});
+  const {results}=await post('/sync',{client,ops:batch.map(wireOp),pending:true});
   if(composingInput())return; // Retry the same sealed requests after composition, preserving their payloads.
   collectDraft();
   accept(results);
   await durable();
  }
  while(work.logs.length){
-  const sid=work.logs[0].session,events=work.logs.filter(row=>row.session===sid).slice(0,128);
+  const sid=work.logs[0].session,events=boundedBatch(work.logs.filter(row=>row.session===sid),LOG_BATCH_EVENTS,{session:sid,events:[]});
   await post('/log',{session:sid,events});
   const ids=new Set(events.map(row=>row.id));
   work.logs=work.logs.filter(row=>!ids.has(row.id));
@@ -409,10 +443,46 @@ function adminUI(){
  const dlg=document.createElement('dialog'),title=document.createElement('h2'),detail=document.createElement('pre');
  title.textContent='개인 서버 관리';detail.style.whiteSpace='pre-wrap';
  const tools=document.createElement('div');dlg.append(title,tools,detail);document.body.append(dlg);
- const show=(fn)=>async()=>{try{const v=await fn();if(v!==undefined)detail.textContent=JSON.stringify(v,null,2)}catch(e){detail.textContent=e.message}};
- const info=show(()=>request('/sync/admin'));
+ let statusText='',manualCopy=null;
+ const copyFeedback=document.createElement('span');copyFeedback.setAttribute('role','status');
+ function clearCopy(){statusText='';copyStatus.disabled=true;copyFeedback.textContent='';manualCopy?.remove();manualCopy=null}
+ const show=(fn,isStatus=false)=>async()=>{
+  clearCopy();
+  try{
+   const v=await fn();
+   if(v!==undefined){
+    detail.textContent=JSON.stringify(v,null,2);
+    clearCopy();
+    if(isStatus){statusText=detail.textContent;copyStatus.disabled=false}
+   }
+  }catch(e){clearCopy();detail.textContent=e.message}
+ };
+ const info=show(()=>request('/sync/admin'),true);
  textButton('서버 상태',info,tools);
- textButton('지금 동기화',show(async()=>{await flush();return request('/sync/admin')}),tools);
+ const copyStatus=textButton('서버 상태 복사',async()=>{
+  if(!statusText)return;
+  const value=statusText;
+  copyFeedback.textContent='';manualCopy?.remove();manualCopy=null;
+  if(navigator.clipboard?.writeText){
+   try{await navigator.clipboard.writeText(value);if(value===statusText)copyFeedback.textContent='복사 완료';return}catch{}
+  }
+  if(value!==statusText)return;
+  // Ordinary HTTP has no Clipboard API. Keep the selection in the modal.
+  const field=document.createElement('textarea');field.value=value;field.readOnly=true;
+  field.setAttribute('aria-label','서버 상태 복사할 텍스트');
+  field.style.cssText='position:absolute;left:-9999px;top:0;opacity:0';
+  dlg.append(field);field.focus();field.select();field.setSelectionRange(0,value.length);
+  let copied=false;
+  try{copied=document.execCommand('copy')}catch{}
+  if(copied){field.remove();copyFeedback.textContent='복사 완료'}
+  else{
+   manualCopy=field;field.style.cssText='display:block;width:100%;min-height:140px';
+   field.focus();field.select();field.setSelectionRange(0,value.length);
+   copyFeedback.textContent='자동 복사가 제한됩니다. 선택된 텍스트를 길게 눌러 복사하세요.';
+  }
+ },tools);
+ copyStatus.disabled=true;tools.append(copyFeedback);
+ textButton('지금 동기화',show(async()=>{await flush();return request('/sync/admin')},true),tools);
  textButton('백업 만들기',show(async()=>{await flush();return post('/sync/backup',{})}),tools);
  textButton('백업 다운로드',show(async()=>{await flush();location.assign('/backup')}),tools);
  textButton('ZIP 이전·복원',()=>document.getElementById('enRestoreFile').click(),tools);

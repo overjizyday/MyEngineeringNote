@@ -9,6 +9,10 @@ import zlib
 from cloud_legacy import ident
 
 SETTINGS = frozenset(('recent','aliases','smart','smartRules','enKeys','templates','symbols','glossary','versions'))
+# A soft UTF-8 budget; a single large entity is returned atomically.
+FEED_PAGE_ROWS = 16
+FEED_PAGE_BYTES = 256 * 1024
+
 
 
 def stamp():
@@ -186,13 +190,67 @@ class CloudStore:
             db.execute('INSERT INTO clients VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET touched=excluded.touched,pending=excluded.pending',(client,stamp(),int(bool(pending))))
         return results
 
-    def feed(self,since,client,pending=False):
+    def _feed_page(self, rows, *, changes=False):
+        """Bound both records and serialized bytes, always advancing a row."""
+        entities=[]
+        last=None
+        # Reserve space for the response envelope, cursor, and separators.
+        size=1024
+        for index,row in enumerate(rows):
+            if index>=FEED_PAGE_ROWS:
+                return entities,last,True
+            item=None if changes and row['reason']=='conflict-intent' else self.unpack(row)
+            if item is not None:
+                item_size=len(json.dumps(item,ensure_ascii=False).encode('utf-8'))+2
+                if entities and size+item_size>FEED_PAGE_BYTES:
+                    return entities,last,True
+                entities.append(item)
+                size+=item_size
+            last=row
+        return entities,last,False
+
+    def _snapshot_page(self, db, latest, snapshot):
+        first=snapshot is None
+        if first:
+            anchor=latest
+            rows=db.execute('SELECT * FROM entities ORDER BY kind,id LIMIT ?', (FEED_PAGE_ROWS+1,))
+        else:
+            anchor=snapshot['cursor']
+            # An ordered keyset stays stable while rows are edited or added.
+            kind,key=snapshot['after']
+            rows=db.execute('SELECT * FROM entities WHERE (kind,id)>(?,?) ORDER BY kind,id LIMIT ?',
+                            (kind,key,FEED_PAGE_ROWS+1))
+        entities,last,more=self._feed_page(rows)
+        token=dict(cursor=anchor,after=[last['kind'],last['id']]) if more else None
+        # Changes committed after the first page are replayed after the snapshot.
+        # A new key inserted behind the keyset or a deletion is therefore included.
+        return dict(reset=first,cursor=anchor,entities=entities,snapshot=token,more=more or latest>anchor)
+
+    def feed(self,since,client,pending=False,*,paged=False,snapshot=None):
         ident(client)
+        if snapshot is not None:
+            if (not paged or not isinstance(snapshot,dict) or
+                    type(snapshot.get('cursor')) is not int or snapshot['cursor']<0 or
+                    not isinstance(snapshot.get('after'),list) or len(snapshot['after'])!=2 or
+                    snapshot['after'][0] not in ('note','folder','setting')):
+                raise ValueError('동기화 페이지 위치 오류')
+            ident(snapshot['after'][1])
         with self.connection(True) as db:
             latest=db.execute('SELECT COALESCE(MAX(seq),0) FROM changes').fetchone()[0]
-            if since is None or since>latest:
+            if snapshot is not None and snapshot['cursor']>latest:
+                # Database was restored while the client was paging: restart the snapshot.
+                snapshot=None
+                since=None
+            if paged and (snapshot is not None or since is None or since>latest):
+                result=self._snapshot_page(db,latest,snapshot)
+            elif since is None or since>latest:
+                # Compatibility with already-open older clients.
                 entities=[self.unpack(r) for r in db.execute('SELECT * FROM entities')]
                 result=dict(reset=True,cursor=latest,entities=entities,more=False)
+            elif paged:
+                rows=db.execute('SELECT * FROM changes WHERE seq>? ORDER BY seq LIMIT ?', (since,FEED_PAGE_ROWS+1))
+                entities,last,more=self._feed_page(rows,changes=True)
+                result=dict(reset=False,cursor=last['seq'] if last else since,entities=entities,more=more)
             else:
                 rows=db.execute('SELECT * FROM changes WHERE seq>? ORDER BY seq LIMIT 65',(since,)).fetchall()
                 entities=[self.unpack(r) for r in rows[:64] if r['reason']!='conflict-intent']

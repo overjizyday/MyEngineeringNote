@@ -365,7 +365,9 @@ class CloudHandler(legacy.Handler):
                 self.send({'csrf':self.session['csrf'],'version':legacy.VERSION})
             elif path=='/sync':
                 since=get('since')
-                self.send(store.feed(int(since) if since is not None else None,get('client'),'1'==get('pending')))
+                snapshot=get('snapshot')
+                self.send(store.feed(int(since) if since is not None else None,get('client'),'1'==get('pending'),
+                                     paged='1'==get('paged'),snapshot=json.loads(snapshot) if snapshot is not None else None))
             elif path=='/state':
                 self.send({'state':store.state()})
             elif path=='/sync/history':
