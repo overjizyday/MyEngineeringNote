@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import pymupdf as fitz
-from pdf_text import selectable_words
+from pdf_text import selectable_word_runs
 
 # Direct Linux/Chromebook entry point; importing this module and Windows local mode remain compatible.
 if __name__=='__main__':
@@ -289,7 +289,7 @@ class Handler(AccessLogMixin, BaseHTTPRequestHandler):
                         self.send({'hits':found}); return
                     p=page_at(d,get('p','1'))
                     if path=='/page':
-                        words=[{'r':rect_norm(p,rect),'t':text} for rect,text in selectable_words(p)]; self.send({'width':p.rect.width,'height':p.rect.height,'words':words,'rotation':p.rotation})
+                        words=[{'r':rect_norm(p,rect),'t':text,'line':line} for rect,text,line in selectable_word_runs(p)]; self.send({'width':p.rect.width,'height':p.rect.height,'words':words,'rotation':p.rotation})
                     else:
                         scale=min(4,max(.3,float(get('scale','1.5')))); scale=min(scale,4000/max(p.rect.width,p.rect.height)); self.send(p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes('png'),'image/png')
             elif path=='/backup':

@@ -52,12 +52,19 @@ function pageSize(){
  layoutWords();
  return true;
 }
+// PDF line metadata comes from the normal text extraction, not from style spans.
+function pdfWordSeparator(left,right){
+ return left.line!=null&&right.line!=null&&left.line!==right.line?'\n':' ';
+}
+function joinPDFWords(words){
+ return words.map((word,i)=>word.t+(i+1<words.length?pdfWordSeparator(word,words[i+1]):'')).join('');
+}
 function layoutWords(){
  if(!meta||st.hidden)return;
  const h=st.clientHeight,frag=document.createDocumentFragment();
  meta.words.forEach((word,i)=>{
   const [a,b,c,d]=word.r;
-  const s=el('span','',word.t+(i<meta.words.length-1?' ':''));
+  const s=el('span','',word.t+(i+1<meta.words.length?pdfWordSeparator(word,meta.words[i+1]):''));
   s.style.left=a*100+'%';s.style.top=b*100+'%';
   s.style.width=Math.max(0,(c-a)*100)+'%';s.style.height=Math.max(0,(d-b)*100)+'%';
   s.style.fontSize=Math.max(3,(d-b)*h*.83)+'px';
@@ -83,7 +90,7 @@ overlay.addEventListener('pointerdown',e=>{if(e.button!==0||tool==='select'||pen
 overlay.addEventListener('pointermove',e=>{if(!drag)return;drag.to=coords(e);drawMarks({type:drag.tool,rect:[...drag.from,...drag.to],color:E('enColor').value,linked:false})});
 overlay.addEventListener('pointerup',async e=>{if(!drag)return;const d=drag;drag=null;d.to=coords(e);let r=[...d.from,...d.to];const w=st.clientWidth,h=st.clientHeight;if(d.tool!=='point'&&Math.hypot((r[2]-r[0])*w,(r[3]-r[1])*h)<6){drawMarks();return}if(d.tool!=='arrow'&&d.tool!=='point')r=[Math.min(r[0],r[2]),Math.min(r[1],r[3]),Math.max(r[0],r[2]),Math.max(r[1],r[3])];if(d.tool==='point')r=[r[0],r[1],r[0],r[1]];await finishMark(d.tool,r)});
 overlay.addEventListener('pointercancel',()=>{drag=null;drawMarks()});
-function getWords(r){const [a,b,c,d]=r;return (meta?.words||[]).filter(w=>{const x=(w.r[0]+w.r[2])/2,y=(w.r[1]+w.r[3])/2;return x>=a&&x<=c&&y>=b&&y<=d}).map(w=>w.t).join(' ')}
+function getWords(r){const [a,b,c,d]=r;return joinPDFWords((meta?.words||[]).filter(w=>{const x=(w.r[0]+w.r[2])/2,y=(w.r[1]+w.r[3])/2;return x>=a&&x<=c&&y>=b&&y<=d}))}
 function safeInsertRange(r){if(!validRange(r))r=endRange();r=r.cloneRange();r.collapse(false);const n=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;let w=n?.closest('.math,.theorem');while(w&&w.parentElement.closest('.math,.theorem'))w=w.parentElement.closest('.math,.theorem');return w?boundary(w,true):r}
 let lastRef=null;function addRefNode(a,p,r,text=''){lastRef={doc:active.id,pdf:p.id,id:a.id};const n=el('span','en-ref'+(a.capture?' en-image':''));n.contentEditable='false';n.dataset.enRef=a.id;n.dataset.pdf=p.id;n.dataset.page=a.page;n.dataset.important=a.important?'1':'0';n.title=p.name+' · p.'+a.page+' · 클릭하여 원본 위치 이동';const label=el('span','en-ref-label',`${a.important?'★ ':''}#${a.num} · p.${a.page}`);n.append(label);if(a.capture){const im=el('img');im.src=url('/capture',{id:a.capture});im.alt='PDF 캡처 #'+a.num;im.draggable=false;n.append(im)}const f=document.createDocumentFragment();f.append(n,document.createTextNode(text?' '+text+' ':' '));insertFragment(f,safeInsertRange(r));pageTagPending=false;}
 async function finishMark(t,r,quoteText=null){const p=pdf,d=active,range=restoreRange||currentRange();pending=true;flushEdit();let a={id:uid(),page:p.page,type:t,rect:r,color:E('enColor').value,linked:['ref','capture','point','quote'].includes(t)||E('enLinkShape').checked,created:stamp(now()),important:false};try{if(t==='capture'){say('캡처 이미지 저장 중…');const res=await api('/crop',{id:p.id,page:p.page,rect:r,annotations:showMarks?marksOf(p).filter(m=>m.page===p.page):[]});a.capture=res.id}if(t==='quote'){a.quote=quoteText??getWords(r);if(!a.quote){toast('텍스트를 추출할 수 없는 영역입니다. 캡처 기능을 이용하세요.');return}}if(active!==d||pdf!==p||p.page!==a.page)throw Error('페이지 또는 노트가 바뀌었습니다. 다시 시도하세요.');if(a.linked){a.num=p.nextNum||1;p.nextNum=a.num+1}record(true);enHistoryHold=true;marksOf(p).push(a);event('annotation_add',{annotation:a});if(a.linked){addRefNode(a,p,range,a.quote||'');event('note_reference',{annotation_id:a.id,number:a.num});flushEdit()}enHistoryHold=false;change(true);persist();hitId=a.id;toast(a.linked?`#${a.num} 연결 완료 · 바로 필기하세요.`:'PDF 주석 추가');}catch(e){toast(e.message)}finally{enHistoryHold=false;pending=false;cancelTool(false);drawMarks();say('p.'+p.page+' · '+marksOf(p).filter(x=>x.page===p.page).length+'개 주석');updateFilter()}}

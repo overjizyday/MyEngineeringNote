@@ -1,6 +1,6 @@
 import unittest
 import pymupdf as fitz
-from pdf_text import selectable_words
+from pdf_text import selectable_words, selectable_word_runs
 
 
 class PDFTextTests(unittest.TestCase):
@@ -17,6 +17,28 @@ class PDFTextTests(unittest.TestCase):
             result=selectable_words(page)
             self.assertEqual([word for _,word in result],expected)
             self.assertTrue(all(a[0][2]<b[0][0] for a,b in zip(result,result[1:])))
+
+    def test_visual_lines_keep_korean_spaces(self):
+        with fitz.open() as doc:
+            page=doc.new_page()
+            for y, words in [(100, ['구성', '명제의', '진리값과']),
+                             (140, ['다음', '문장'])]:
+                x=60
+                for text in words:
+                    page.insert_text((x,y),text,fontname='korea',fontsize=18)
+                    x+=fitz.get_text_length(text,fontname='korea',fontsize=18)+4
+            self.assertEqual([(text,line) for _,text,line in selectable_word_runs(page)],
+                             [('구성',0),('명제의',0),('진리값과',0),('다음',1),('문장',1)])
+
+    def test_separately_positioned_cells_on_same_row(self):
+        with fitz.open() as doc:
+            page=doc.new_page()
+            page.insert_text((50,60),'first line')
+            page.insert_text((250,60),'other cell')
+            page.insert_text((50,100),'second line')
+            self.assertEqual([(text,line) for _,text,line in selectable_word_runs(page)],
+                             [('first',0),('line',0),('other',0),('cell',0),
+                              ('second',1),('line',1)])
 
     def test_tight_styled_runs_keep_word_and_punctuation(self):
         with fitz.open() as doc:
