@@ -12,6 +12,7 @@ from urllib.request import Request,urlopen
 
 from test_cloud import Client,CloudIntegration as Fixture
 from cloud_server import CloudHTTP
+from cloud_legacy import VERSION
 from cloud_store import CloudStore
 import pymupdf
 
@@ -161,7 +162,7 @@ class BrowserIntegration(unittest.TestCase):
         a.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='서버 상태 복사').click();null")
         copied=a.js("JSON.parse(copiedStatus)")
         self.assertEqual(copied['notes'],20)
-        self.assertEqual(copied['version'],'0.4.4')
+        self.assertEqual(copied['version'],VERSION)
         a.js("document.execCommand=()=>false;[...document.querySelectorAll('button')].find(b=>b.textContent==='서버 상태 복사').click();null")
         self.assertEqual(a.js("document.querySelector('textarea[aria-label=\"서버 상태 복사할 텍스트\"]').value"),a.js("copiedStatus"))
 
